@@ -24,7 +24,7 @@ def main():
     try:
         app = App()
         version = app.vault.fingerprint("yuketang")
-        item = app.store.get(args.item_id)
+        item = app.store.get(args.item_id, current_task=True)
         with CampusHTTP("yuketang", app.vault.load("yuketang")) as http:
             inspection = inspect_exercise(read_homework(http, item))
         # A font URL must remain coupled to this exact response; don't refetch the questions for rendering.

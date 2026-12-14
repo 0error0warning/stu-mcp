@@ -23,7 +23,7 @@ FONT_CLASS = "xuetangx-com-encrypted-font"
 TYPES = {1: "single", 2: "multiple", 3: "vote", 4: "fill_blank", 5: "subjective", 6: "judgement",
          7: "other", 8: "anonymous_vote", 9: "code", 10: "material"}
 CHOICE_TYPES = {1, 2, 3, 6, 8}
-REVIEW_ISSUES = {"possible_external_material", "images_not_verified", "math_or_media_requires_review"}
+REVIEW_ISSUES = {"images_not_verified", "math_or_media_requires_review"}
 SAFE_TAGS = {"p", "div", "span", "br", "strong", "b", "em", "i", "u", "s", "sub", "sup",
              "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "pre", "code", "blockquote"}
 DROP_TAGS = {"script", "style", "iframe", "object", "embed", "input", "button", "form", "link", "meta"}
@@ -37,15 +37,16 @@ def numeric(value: object) -> str:
 
 def read_homework(http: CampusHTTP, item: dict) -> dict:
     """Only follow an owned, cached LMS homework. Numeric paths cannot supply URLs."""
-    if item.get("source") != "yuketang" or item.get("kind") != "task" or item.get("activity_type") != 19:
+    if (item.get("source") != "yuketang" or item.get("kind") != "task"
+            or type(item.get("activity_type")) is not int or item["activity_type"] != 19):
         raise AppError("unsupported_activity", "本核验仅支持刷新后缓存的雨课堂 LMS 作业。", "yuketang")
     cid, leaf = numeric(item.get("course_id")), numeric(item.get("leaf_id"))
     payload = http.json(YUKETANG_BASE + f"/mooc-api/v1/lms/learn/leaf_info/{cid}/{leaf}/?classroom_id={cid}")
     data = payload.get("data")
     if payload.get("success") is not True or not isinstance(data, dict):
         raise AppError("schema_changed", "雨课堂作业详情字段无法识别。", "yuketang")
-    if data.get("is_locked") or data.get("is_deleted"):
-        raise AppError("resource_locked", "作业尚未开放、已锁定或已删除，请核对学校页面。", "yuketang")
+    if data.get("is_locked") is not False or data.get("is_deleted") is not False:
+        raise AppError("resource_locked", "无法确认作业已开放且可用，请核对学校页面。", "yuketang")
     if data.get("leaf_type") != 6 or data.get("is_group") is not False or data.get("is_open_type") is not False:
         raise AppError("unsupported_activity", "此活动类型尚未核验，不按普通个人作业读取。", "yuketang")
     content = data.get("content_info")
@@ -163,8 +164,6 @@ def inspect_exercise(data: dict) -> Inspection:
         encrypted_any |= body["encrypted_font"]
         if (body["encrypted_font"] or any(o["encrypted_font"] for o in options)) and not font:
             issues.add("missing_font")
-        if re.search(r"(?i)\bP\s*\d+|(?:教材|课本|教科书).{0,12}(?:页|习题)", body["text"]):
-            issues.add("possible_external_material")
         questions.append({"index": index, "problem_id": pid, "type_code": kind, "type": TYPES.get(kind, "unknown"),
                           "body": body, "options": options, "option_count": len(options),
                           "options_expected": kind in CHOICE_TYPES, "issues": sorted(issues),

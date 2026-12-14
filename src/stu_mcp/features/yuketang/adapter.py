@@ -1,10 +1,13 @@
 """Fixed Rain Classroom reads; decoding stays outside transport and orchestration."""
 from __future__ import annotations
 
+import json
 from urllib.parse import urlencode
 
 from ...network import CampusHTTP
+from ...runtime import AppError
 from ...vault import Vault
+from ...yuketang_readiness import inspect_exercise, read_homework
 from .parser import (
     Course,
     FeedPage,
@@ -35,6 +38,12 @@ class YuketangAdapter:
 
     def __exit__(self, *args):
         return self._manager.__exit__(*args)
+
+    def homework(self, item: dict) -> dict:
+        report = inspect_exercise(read_homework(self._http, item)).report
+        if len(json.dumps(report, ensure_ascii=False)) > 60000:
+            raise AppError("response_too_large", "作业题面过长，请在雨课堂原页面核对。", "yuketang")
+        return report
 
     def inventory(self, retain: frozenset[tuple[str, str]] = frozenset()) -> Inventory:
         return parse_inventory(self._http.json(COURSES_URL), retain=retain)

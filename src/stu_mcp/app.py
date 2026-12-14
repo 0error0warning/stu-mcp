@@ -30,6 +30,7 @@ from .features.notices.schema import is_oa_webvpn_url
 from .features.repair import CAPABILITY as REPAIR_CAPABILITY
 from .features.takeout import TakeoutService
 from .features.yuketang import parser as yuketang_parser
+from .features.yuketang.adapter import YuketangAdapter
 from .huyou import (
     DEFAULT_CIRCLE,
     HuyouClient,
@@ -194,20 +195,37 @@ class App:
                     item.update(body=body[:240], body_truncated=True)
                 if evidence or len(body) > 240:
                     item["next_call"] = {"tool": "get_task_detail", "arguments": {"item_id": item["id"]}}
+                elif (item.get("activity_type") == 19 and item.get("leaf_id")
+                      or item.get("detail_status") == "limit_reached"):
+                    item["next_call"] = {"tool": "get_task_detail", "arguments": {"item_id": item["id"], "refresh": True}}
         result["content_trust"] = "untrusted_source_data"
         return query_guidance(result, kind, sources)
 
     def task_detail(self, item_id: str, refresh: bool = False) -> dict:
         item = self.store.get(item_id, current_task=True)
         if refresh:
-            if item["source"] != "mystu" or not item.get("url"):
-                raise AppError("unsupported_refresh", "此任务请用 refresh_source 刷新来源。", item["source"])
-            with MystuAdapter(self.vault, http_factory=CampusHTTP) as adapter:
-                detail = adapter.assignment(item["url"], item.get("moodle_type"))
-            # An on-demand read never replaces a course snapshot or borrows its old deadline.
+            source = item["source"]
+            if source not in {"mystu", "yuketang"}:
+                raise AppError("unsupported_refresh", "此任务没有可单独读取的学校页面。", source)
+            with key_lock(self.runtime.home, source):
+                revision = self.vault.login_revision(source)
+                item = self.store.get(item_id, current_task=True)
+            if source == "mystu":
+                if not item.get("url"):
+                    raise AppError("unsupported_activity", "此活动没有可读取的详情页。", source)
+                with MystuAdapter(self.vault, http_factory=CampusHTTP) as adapter:
+                    detail = adapter.assignment(item["url"], item.get("moodle_type"))
+                detail["body"] = detail.pop("description")
+            else:
+                with YuketangAdapter(self.vault, http_factory=CampusHTTP) as adapter:
+                    detail = {"exercise": adapter.homework(item)}
+            with key_lock(self.runtime.home, source):
+                if self.vault.login_revision(source) != revision:
+                    raise AppError("session_changed", "登录状态已变化，未返回活动详情。", source)
+            # Do not mix a new observation with cached dates, progress or receipts.
             item = {key: item[key] for key in ("id", "source", "kind", "title", "course", "course_id",
-                    "semester", "url", "moodle_type", "status") if key in item}
-            item.update(body=detail.pop("description"), detail_status="read", collected_at=now(), **detail)
+                    "semester", "url", "moodle_type", "activity_type", "leaf_id", "status") if key in item}
+            item.update(detail_status="read", collected_at=now(), **detail)
         return {"ok": True, "cached": not refresh, "item": item, "content_trust": "untrusted_source_data"}
 
     def charging_overview(self, location: str = "", limit: int = 4, offset: int = 0, refresh: bool = True) -> dict:

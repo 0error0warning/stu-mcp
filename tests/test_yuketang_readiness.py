@@ -49,14 +49,15 @@ def test_incomplete_options_never_fabricated(options, issue):
     assert issue in report["issues"] and not report["structure_complete"]
 
 
-def test_subjective_empty_options_are_valid_but_textbook_reference_needs_context():
+def test_subjective_textbook_reference_is_preserved_for_the_agent():
     data = exercise()
     data["problems"][0]["content"].update(ProblemType=5, Options=[], Body="教材 P27, 1、2 题")
     report = inspect_exercise(data).report
     assert report["questions"][0]["options_expected"] is False
     assert "missing_options" not in report["issues"]
-    assert report["structure_complete"] and report["status"] == "incomplete"
-    assert "possible_external_material" in report["issues"]
+    assert report["structure_complete"] and report["status"] == "needs_visual_review"
+    assert report["questions"][0]["body"]["text"] == "教材 P27, 1、2 题"
+    assert report["issues"] == [] and report["answerability"] == "not_assessed"
 
 
 def test_obfuscated_font_never_exposed_as_readable_chinese_and_stays_with_snapshot():
@@ -192,3 +193,36 @@ def test_real_offline_renderer_uses_sanitized_question_only(monkeypatch):
     png = render_inspection(inspected)
     assert png.startswith(b"\x89PNG\r\n\x1a\n")
     assert inspected.report == before and inspected.report["status"] == "incomplete"
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_agent_task_detail_reads_only_the_selected_homework(app, session, monkeypatch, changed):
+    sent = []
+    app.vault.save("yuketang", session)
+    record = item() | {"id": "sample", "status": "todo", "progress": {"state": "unknown"}}
+    app.store.save_batch("yuketang", [record], private=True)
+
+    def respond(request):
+        sent.append(request.method)
+        if "leaf_info" in request.url.path:
+            return httpx.Response(200, json=leaf())
+        if changed:
+            app.vault.save("yuketang", session)
+        return httpx.Response(200, json={"success": True, "data": exercise()})
+
+    monkeypatch.setattr("stu_mcp.app.CampusHTTP", lambda source, state: CampusHTTP(
+        source, transport=httpx.MockTransport(respond)))
+    preview = app.query("task", source="yuketang")["items"][0]
+    assert preview["next_call"]["arguments"] == {"item_id": "sample", "refresh": True}
+    assert app.task_detail("sample")["cached"] and not sent
+    if changed:
+        with pytest.raises(AppError) as error:
+            app.task_detail("sample", True)
+        assert error.value.code == "session_changed"
+    else:
+        result = app.task_detail("sample", True)
+        task = result["item"]
+        assert not result["cached"] and "progress" not in task
+        assert task["exercise"]["questions"][0]["body"]["text"].endswith("等于几？")
+        assert "SYNTHETIC_" not in json.dumps(result)
+    assert sent == ["GET", "GET"] and "exercise" not in app.store.get("sample")
