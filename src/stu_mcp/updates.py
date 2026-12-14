@@ -14,6 +14,7 @@ from email.parser import BytesParser
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from urllib.request import getproxies, proxy_bypass_environment
 from xml.etree import ElementTree
 
 import httpx
@@ -207,6 +208,25 @@ def verified_wheel(client: httpx.Client, release: dict, directory: Path) -> Path
     return path
 
 
+def _release_client(transport) -> httpx.Client:
+    options = {"timeout": httpx.Timeout(10, connect=5), "follow_redirects": False,
+               "headers": {"Accept": "application/vnd.github+json", "User-Agent": "stu-mcp-updater"}}
+    try:
+        return httpx.Client(transport=transport, **options)
+    except httpx.InvalidURL:
+        # HTTPX 0.28 treats IPv6 networks in NO_PROXY as URLs. Resolve bypasses
+        # for the fixed HTTPS hosts only, without editing process-wide settings.
+        proxies = getproxies()
+        if transport is not None or not proxies.get("no"):
+            raise
+        proxy = proxies.get("https") or proxies.get("all")
+        if proxy and "://" not in proxy:
+            proxy = "http://" + proxy
+        direct = {f"https://{host}": None for host in ASSET_HOSTS | {"api.github.com"}
+                  if proxy_bypass_environment(f"{host}:443", proxies)}
+        return httpx.Client(transport=httpx.HTTPTransport(), proxy=proxy, mounts=direct, **options)
+
+
 class UpdateService:
     def __init__(self, *, transport=None, probe=probe_installation, install=install_wheel):
         self.transport, self.probe, self.install = transport, probe, install
@@ -223,10 +243,8 @@ class UpdateService:
         attempted = False
         try:
             installation = self.probe()
-            with private_http_logging(), httpx.Client(timeout=httpx.Timeout(10, connect=5), follow_redirects=False,
-                              headers={"Accept": "application/vnd.github+json", "User-Agent": "stu-mcp-updater"},
-                              transport=self.transport) as client:
-                stage = "check"
+            stage = "check"
+            with private_http_logging(), _release_client(self.transport) as client:
                 release = latest_release(client)
                 detected = installed_version()
                 current = detected or __version__
@@ -262,7 +280,7 @@ class UpdateService:
                 return self._save(result | installed | {"ok": True, "status": "updated", "update_available": False,
                     "running_version": __version__, "restart_required": True,
                     "message": "新版已安装并通过启动检查；请重新连接或重启 MCP 使新版生效。"})
-        except (httpx.HTTPError, OSError, UnicodeError):
+        except (httpx.HTTPError, httpx.InvalidURL, OSError, UnicodeError):
             error = AppError("update_network_error" if stage in {"check", "download"} else "update_failed",
                              "更新未完成，请检查网络或安装环境；未输出认证和代理信息。")
         except AppError as exc:

@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import zipfile
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -128,6 +129,47 @@ def test_unknown_installation_can_check_but_cannot_write(monkeypatch):
     assert result["status"] == "update_installation_unsupported" and not result["ok"]
     assert len(calls) == 2
     install.assert_not_called()
+
+
+@pytest.mark.parametrize(("exception", "uses_proxy"), [
+    ("example.org", True), ("github.com", False), ("api.github.com", False), ("api.github.com:443", False),
+])
+def test_update_check_respects_github_routing_with_ipv6_network_in_no_proxy(monkeypatch, exception, uses_proxy):
+    # Exercise the real client and proxy selection, without opening any sockets.
+    bypass = f"2001:db8:1::/48,{exception}"
+    for key, value in {"NO_PROXY": bypass, "HTTPS_PROXY": "http://proxy.invalid:8080"}.items():
+        monkeypatch.delenv(key.lower(), raising=False)
+        monkeypatch.setenv(key, value)
+    init = httpx.HTTPTransport.__init__
+    routes = {}
+    seen = []
+
+    def record_route(self, *args, **kwargs):
+        routes[self] = kwargs.get("proxy") is not None
+        init(self, *args, **kwargs)
+
+    def respond(self, request):
+        seen.append((request.url.host, routes[self]))
+        return httpx.Response(200, json=[release()])
+
+    monkeypatch.setattr(httpx.HTTPTransport, "__init__", record_route)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    result = updates.UpdateService(probe=lambda: SimpleNamespace(public=dict)).run(check_only=True)
+    assert result["ok"], result
+    assert seen == [("api.github.com", uses_proxy)]
+    assert os.environ["NO_PROXY"] == bypass
+
+
+def test_invalid_https_proxy_never_silently_connects_directly(monkeypatch):
+    monkeypatch.setenv("no_proxy", "2001:db8:1::/48")
+    monkeypatch.setenv("https_proxy", "http://user:SYNTHETIC_SECRET@proxy.invalid:badport")
+    request = Mock(side_effect=AssertionError("unexpected network request"))
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", request)
+    result = updates.UpdateService(probe=lambda: SimpleNamespace(public=dict)).run(check_only=True)
+    request.assert_not_called()
+    assert result["status"] == "update_network_error"
+    assert result["stage"] == "check"
+    assert "SYNTHETIC_SECRET" not in json.dumps(result)
 
 
 def test_network_failure_is_unknown_and_does_not_expose_proxy_credentials(monkeypatch):
