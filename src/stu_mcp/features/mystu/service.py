@@ -77,7 +77,7 @@ def mystu(vault: Vault, limit: int, *, http_factory=CampusHTTP) -> Collection:
                                          "category": activity.category, "due_at": due,
                                          "school_status": detail.get("school_status"), "status": "todo",
                                          "body": detail.get("description") or activity.description})
-                if activities.complete:
+                if inventory.complete and activities.complete:
                     result.sync.complete_courses.add(cid)
             except AppError as exc:
                 result.fail("课程活动", exc, stage="course_activities", course_id=cid)

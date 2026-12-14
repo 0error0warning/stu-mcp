@@ -112,7 +112,7 @@ class Store:
                     elif row["id"] in incoming_ids:
                         if source == "mystu" and row["kind"] == "task":
                             previous_tasks[row["id"]] = old
-                        if source == "yuketang" and sync.course_ids is None and old.get("semester"):
+                        if sync.course_ids is None and old.get("semester"):
                             previous_terms[row["id"]] = old["semester"]
                 # A previous-term fallback can reuse the same classroom and item IDs.
                 # An incomplete roster must not overwrite a different occurrence.

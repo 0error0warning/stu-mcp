@@ -26,7 +26,3 @@ TASK_TYPES = frozenset({3, 19})
 COURSE_LIST_FIELD = "list"
 ACTIVITY_LIST_FIELD = "activities"
 ANNOUNCEMENT_LIST_FIELD = "data"
-
-MORE_FIELDS = ("has_more", "hasMore", "has_next", "hasNext", "has_next_page", "next", "nextPage")
-TOTAL_FIELDS = ("total", "total_count", "totalCount", "count")
-PAGE_COUNT_FIELDS = ("total_pages", "totalPages", "page_count", "pageCount")

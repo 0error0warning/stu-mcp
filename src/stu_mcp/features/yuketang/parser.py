@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from ...pagination import complete_list
+from ...pagination import complete_list, page_metadata
 from ...parsing import CST, clean, item_id, stamp, text_body
 from ...runtime import AppError
 from .schema import (
@@ -17,10 +17,7 @@ from .schema import (
     COURSE_LIST_FIELD,
     COURSE_URL_TEMPLATE,
     EXERCISE_URL_TEMPLATE,
-    MORE_FIELDS,
-    PAGE_COUNT_FIELDS,
     TASK_TYPES,
-    TOTAL_FIELDS,
 )
 
 
@@ -102,28 +99,6 @@ def _time(value: object, label: str) -> str | None:
     return result
 
 
-def _page_complete(payload: dict, size: int, capacity: int | None = None) -> bool:
-    """Unknown pagination types can retain records, but cannot authorize pruning."""
-    if any(key in payload and payload[key] is not None and type(payload[key]) is not bool
-           for key in MORE_FIELDS):
-        return False
-    for key in (*TOTAL_FIELDS, *PAGE_COUNT_FIELDS):
-        if key not in payload or payload[key] is None:
-            continue
-        value = payload[key]
-        if isinstance(value, bool) or not isinstance(value, (str, int)):
-            return False
-        if re.fullmatch(r"[0-9]{1,12}", str(value)) is None:
-            return False
-        if key in TOTAL_FIELDS and int(value) != size:
-            return False
-    pagination = payload.get("pagination")
-    if pagination is not None and (not isinstance(pagination, dict)
-                                   or not _page_complete(pagination, size)):
-        return False
-    return complete_list(payload, size, capacity)
-
-
 def campus_today() -> date:
     return datetime.now(CST).date()
 
@@ -163,7 +138,7 @@ def parse_inventory(payload: object, *, retain: frozenset[tuple[str, str]] = fro
         if term is not None and (isinstance(term, bool) or not isinstance(term, (int, str))):
             raise _changed("雨课堂课程学期字段类型发生变化，无法确认当前课程范围。")
         courses.append(Course(cid, title, teacher, term, COURSE_URL_TEMPLATE.format(course_id=cid)))
-    full = _page_complete(data, len(rows)) and _page_complete(envelope, len(rows))
+    full = complete_list(data, len(rows)) and complete_list(envelope, len(rows))
     native = {str(c.term) for c in courses if re.fullmatch(r"20[0-9]{2}0[123]", str(c.term))}
     if not for_login and (native or not courses):
         expected = term_window(campus_today())
@@ -227,8 +202,8 @@ def parse_activities(payload: object, course: Course, semester: str | None) -> A
             "due_at": _time(content.get("score_d"), "活动截止时间"), "status": "todo",
             "published_at": _time(row.get("create_time"), "活动发布时间"),
         })
-    complete = (known_types and _page_complete(data, len(rows), ACTIVITY_LIMIT)
-                and _page_complete(envelope, len(rows)))
+    complete = (known_types and complete_list(data, len(rows), ACTIVITY_LIMIT)
+                and complete_list(envelope, len(rows)))
     return Activities(items[:ACTIVITY_LIMIT], complete)
 
 
@@ -271,36 +246,6 @@ class FeedPage:
     reliable: bool
 
 
-def _page_metadata(envelope: dict, data: dict) -> tuple[int | None, int | None, bool | None]:
-    """A contradictory outer/inner count cannot be used to prove completeness."""
-    layers = [envelope, data]
-    for parent in (envelope, data):
-        nested = parent.get("pagination")
-        if nested is not None:
-            if not isinstance(nested, dict) or nested.get("pagination") is not None:
-                raise _changed("雨课堂分页结构无法确认。")
-            layers.append(nested)
-
-    def value(keys, boolean=False):
-        values = set()
-        for layer in layers:
-            for key in keys:
-                raw = layer.get(key)
-                if raw is None:
-                    continue
-                if boolean and type(raw) is bool:
-                    values.add(raw)
-                elif not boolean and isinstance(raw, (str, int)) and re.fullmatch(r"[0-9]{1,12}", str(raw)):
-                    values.add(int(raw))
-                else:
-                    raise _changed("雨课堂分页标记无法识别。")
-        if len(values) > 1:
-            raise _changed("雨课堂分页标记相互冲突。")
-        return next(iter(values), None)
-
-    return value(TOTAL_FIELDS), value(PAGE_COUNT_FIELDS), value(MORE_FIELDS, True)
-
-
 def parse_feed_page(payload: object, course: Course, semester: str | None, *, announcements: bool) -> FeedPage:
     if announcements:
         items = parse_announcements(payload, course)
@@ -316,8 +261,8 @@ def parse_feed_page(payload: object, course: Course, semester: str | None, *, an
     if not announcements:
         reliable &= all(type(row.get("type")) is int and bool(row.get("id")) for row in rows)
     try:
-        total, pages, more = _page_metadata(payload, data)
-    except AppError:
+        total, pages, more = page_metadata(payload, data)
+    except ValueError:
         return FeedPage(items, identities, None, None, None, False)
     return FeedPage(items, identities, total, pages, more, reliable)
 

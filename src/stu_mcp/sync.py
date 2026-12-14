@@ -23,18 +23,16 @@ class CourseSync:
                 **({"course_terms": self.course_terms} if self.course_terms else {})}
 
     def obsolete(self, item: dict, incoming_ids: set[str]) -> bool:
-        if item["kind"] not in COURSE_KINDS or item["id"] in incoming_ids:
+        if item["kind"] not in COURSE_KINDS or self.course_ids is None:
             return False
-        if self.complete:
-            return True
         cid = item.get("course_id")
-        if self.course_ids is not None:
-            if cid and cid not in self.course_ids:
-                return True
-            expected = self.course_terms.get(cid, self.semester)
-            if expected and item.get("semester") and item["semester"] != expected:
-                return True
-        return item["kind"] in {"task", "resource"} and cid in self.complete_courses
+        expected = self.course_terms.get(cid, self.semester)
+        # A reused ID in a new term must retire the old local override too.
+        if (cid and cid not in self.course_ids) or (expected and item.get("semester") and item["semester"] != expected):
+            return True
+        if item["id"] in incoming_ids:
+            return False
+        return self.complete or (item["kind"] in {"task", "resource"} and cid in self.complete_courses)
 
 
 def in_scope(item: dict, scope: dict) -> bool:

@@ -336,3 +336,34 @@ def test_error_context_never_echoes_unsafe_course_url():
     collected.fail("合成课程", AppError("unsafe_url", "无法读取", "mystu"),
                    course_id="https://example.test/?ticket=SYNTHETIC_SECRET", stage="course_activities")
     assert "SYNTHETIC_SECRET" not in json.dumps(collected.errors)
+
+
+@pytest.mark.parametrize("source", ["mystu", "yuketang"])
+def test_reused_id_does_not_inherit_a_previous_terms_manual_mark(app, source):
+    def sync(term, complete):
+        snapshot = CourseSync(course_ids=frozenset({"1"}) if complete else None, semester=term)
+        task = {"id": "shared", "kind": "task", "course_id": "1", "semester": term,
+                "title": "合成作业", "status": "todo"}
+        app.store.save_batch(source, [task], private=True, sync=snapshot)
+
+    sync("2026-1", True)
+    app.store.set_task_status("shared", "done")
+    sync("2026-2", False)
+    old = app.task_detail("shared")["item"]
+    assert old["semester"] == "2026-1" and old["status"] == "done"
+    sync("2026-2", True)
+    current = app.task_detail("shared")["item"]
+    assert current["semester"] == "2026-2" and current["status"] == "todo"
+
+
+@pytest.mark.parametrize("metadata", [{"total": 0}, {"has_more": 0}, {"pagination": []},
+                                      {"pagination": {"total_pages": True}}, {"has_more": True}])
+def test_unreliable_mystu_inventory_cannot_clear_a_known_courses_tasks(app, campus, metadata):
+    app.refresh("mystu")
+    item = app.query("task", source="mystu")["items"][0]
+    app.store.set_task_status(item["id"], "done")
+    campus["inventory_metadata"] = metadata
+    campus["activities"]["1"] = []
+    result = app.refresh("mystu")
+    assert not result["coverage"]["inventory_complete"]
+    assert app.task_detail(item["id"])["item"]["status"] == "done"
