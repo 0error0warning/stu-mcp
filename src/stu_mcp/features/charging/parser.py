@@ -236,9 +236,9 @@ def parse_envelope(payload: object) -> ApiResult:
     message = payload.get("msg")
     if message is not None and not isinstance(message, str):
         raise _changed("充电平台业务状态字段变化。")
-    if isinstance(message, str) and "设备不在线" in message:
+    if code == 500 and message == "设备不在线":
         raise AppError("device_offline", "充电平台报告设备不在线，当前插座状态未知。", "charging", http_status=200)
-    if message in ("签名错误", "时间戳已过期"):
+    if code == 500 and message in ("签名错误", "时间戳已过期"):
         return ApiResult(renew_config=True)
     raise AppError("source_error", "充电平台返回业务失败，未将其当作零空闲。", "charging", http_status=200)
 

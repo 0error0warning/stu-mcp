@@ -86,9 +86,11 @@ def acquire_state(username: str, password: str, *, captcha, check, transport=Non
         code = password = None
         # Never use the login page's arbitrary error prose in a public result.
         html = decode(response)
-        if "验证码" in html and any(word in html for word in ("验证码错误", "验证码不正确")):
+        page = BeautifulSoup(html, "html.parser")
+        message = page.get_text(" ", strip=True).partition("：")[0]
+        if message in {"验证码错误", "验证码不正确"}:
             raise AppError("captcha_rejected", "验证码未通过，请重新发起登录获取新图片。", "smartcard")
-        if BeautifulSoup(html, "html.parser").select('input[type="password"]'):
+        if page.select_one('input[type="password"]'):
             raise AppError("login_rejected", "一卡通未接受本次登录，请核对查询密码和验证码。", "smartcard")
         check()
         try:

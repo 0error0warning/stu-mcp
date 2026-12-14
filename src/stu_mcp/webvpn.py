@@ -329,9 +329,8 @@ def _browser_automatic_login(credentials: Credentials, check: Callable[[], None]
                     # The login page's help links themselves mention "password error" and "login failed".
                     errors = page.locator(".error-content:visible, [data-dialog-ctr='common_message']:visible, "
                                           ".common_message:visible, .message-box:visible")
-                    text = " ".join(errors.all_inner_texts())
-                    if re.search(r"(?:密码|口令|验证码).{0,6}(?:错误|无效|不正确)|(?:账号|帐号).{0,6}(?:锁定|不存在)|认证失败|登录失败", text):
-                        raise AppError("auto_login_failed", "学校未接受登录凭据，已暂停自动尝试。请检查账号、密码和令牌密钥。", "oa")
+                    if any(text.strip() for text in errors.all_inner_texts()):
+                        raise AppError("auto_login_interaction_required", "学校登录窗口显示提示，已暂停，请本人核对。", "oa")
                     if _visible(page, "[data-dialog-ctr='totp_loading']:visible"):
                         raise AppError("auto_login_interaction_required", "请先在学校页面完成令牌绑定，再配置自动登录。", "oa")
                     password = _visible(page, "#loginPwd:visible")
@@ -412,7 +411,10 @@ def _request(state: dict, url: str, parse: Callable[[httpx.Response], T], *, all
     with CampusHTTP("oa", state, **options) as http:
         response = http.request(target)
     html = "html" in response.headers.get("content-type", "").lower() or response.content.lstrip().startswith(b"<")
-    login_document = html and is_login(response.text)
+    from bs4 import BeautifulSoup
+
+    document = BeautifulSoup(response.text, "html.parser") if html else None
+    login_document = document is not None and is_login(document)
     if login_document and canonical.path == "/login/Login.jsp" and canonical.query == "logintype=1":
         # The established OA board legitimately includes a separate OA login
         # form. Recognize the actual board before treating it as expired VPN.
@@ -423,13 +425,9 @@ def _request(state: dict, url: str, parse: Callable[[httpx.Response], T], *, all
             pass
         else:
             login_document = False
-    if html and (login_document or re.search(r"<title[^>]*>[^<]*WebVPN|"
-                                                    r"<script[^>]+src=[\"'][^\"']*jssdk/common/errcode\.js", response.text, re.I)):
+    if login_document or (document and document.select_one("script[src$='jssdk/common/errcode.js']")):
         raise AppError("login_expired", "WebVPN 会话已失效。", "oa")
-    if html and target != url:
-        from bs4 import BeautifulSoup
-
-        document = BeautifulSoup(response.text, "html.parser")
+    if document and target != url:
         for node in document.find_all(True):
             for attribute in ("href", "src", "action"):
                 value = node.get(attribute)

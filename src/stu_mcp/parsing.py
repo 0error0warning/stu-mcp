@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 CST = timezone(timedelta(hours=8))
 
@@ -53,10 +53,9 @@ def parse_date(value: str | None) -> str | None:
     return None
 
 
-def is_login(html: str) -> bool:
-    soup = BeautifulSoup(html, "html.parser")
-    if soup.select_one("input[type=password]") or re.search(
-            r"<title[^>]*>[^<]*(?:统一身份认证|用户登录|SSO Login)", html, re.I):
+def is_login(html: str | BeautifulSoup) -> bool:
+    soup = BeautifulSoup(html, "html.parser") if isinstance(html, str) else html
+    if soup.select_one("input[type=password]"):
         return True
     # The school gateway returns HTTP 200 plus a small immediate SSO redirect.
     for script in soup.select("script:not([src])"):
@@ -67,14 +66,26 @@ def is_login(html: str) -> bool:
     return False
 
 
+def readable_text(node: Tag) -> str:
+    """Consume an isolated content node, keeping paragraphs and table cells separate."""
+    for child in node.select("script, style, noscript, template, iframe, svg, nav, header, footer, form, [hidden]"):
+        child.decompose()
+    for br in node.select("br"):
+        br.replace_with("\n")
+    for cell in node.select("th, td"):
+        if cell.find_next_sibling(["th", "td"]):
+            cell.append(" | ")
+    for block in node.select("p, section, div, li, h1, h2, h3, h4, blockquote, tr, dt, dd"):
+        block.append("\n")
+    return "\n".join(filter(None, map(clean, node.get_text().splitlines())))
+
+
 def text_body(html: str, limit: int = 60000) -> str:
     soup = BeautifulSoup(html, "html.parser")
-    for node in soup.select("script, style, noscript, nav, header, footer, form"):
-        node.decompose()
     node = soup.select_one("#docContent, #content, #vsb_content, .v_news_content, article, main")
-    return clean((node or soup).get_text(" ", strip=True))[:limit]
+    return readable_text(node or soup)[:limit]
 
 
 def published(text: str) -> str | None:
-    m = re.search(r"20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}日?", text)
-    return m.group(0) if m else None
+    dates = re.findall(r"(?<![0-9])20[0-9]{2}[-/.年][0-9]{1,2}[-/.月][0-9]{1,2}日?(?![0-9])", text)
+    return dates[0] if len(dates) == 1 and parse_date(dates[0]) else None

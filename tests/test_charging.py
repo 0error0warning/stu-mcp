@@ -134,7 +134,7 @@ def test_offline_retains_original_success_and_throttles_failed_attempts(app, mon
 
     def handler(request):
         if offline[0] and request.url.path.endswith("getLineInfo"):
-            return httpx.Response(200, json={"code": 500, "msg": "设备不在线 " + SECRET})
+            return httpx.Response(200, json={"code": 500, "msg": "设备不在线", "debug": SECRET})
 
     requests = install_client(monkeypatch, handler)
     first = service(app, tick).detail(FIRST.code)["device"]

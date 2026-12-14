@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urljoin, urlparse, urlunparse
 from bs4 import BeautifulSoup, NavigableString
 
 from ...pagination import complete_list
-from ...parsing import clean, is_login, item_id, parse_date, stamp
+from ...parsing import clean, is_login, item_id, parse_date, readable_text, stamp
 from ...runtime import AppError
 from .schema import (
     ACTIVITY_FIELDS,
@@ -308,7 +308,7 @@ def parse_assignment(html: str, moodle_type: str | None = None) -> dict:
         raise schema_error("ELC 作业说明出现多个候选区域，保留原缓存。")
     intro = roots[0] if roots else None
     recognized_page = bool(soup.select_one(ASSIGNMENT_PAGE_SELECTOR))
-    description = clean(intro.get_text(" ", strip=True)) if intro else ""
+    description = readable_text(intro) if intro else ""
     if intro is not None:
         intro.decompose()
     fields, extra = {}, []

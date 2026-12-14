@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, parse_qsl, urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
 
-from ...parsing import clean, is_login, item_id, published, text_body
+from ...parsing import clean, is_login, item_id, published, readable_text
 from ...runtime import AppError
 from .schema import (
     AUTH_QUERY_KEYS,
@@ -63,9 +63,12 @@ def parse_public(html: str, base: str, category: str, limit: int) -> list[dict]:
         if len(title) < 3 or title.lower() in {"more", "更多", "查看详情", "了解更多"} or url in seen:
             continue
         parent = link.find_parent("li") or link.parent
+        # Article titles can contain event dates. Only use separate listing metadata.
+        date_text = " ".join(t for t in parent.find_all(string=True)
+                             if not t.find_parent(["a", "script", "style"]))
         records.append({"id": item_id("public", "notice", url), "kind": "notice", "title": title,
                         "url": url, "category": category,
-                        "published_at": published(clean(parent.get_text(" ", strip=True)))})
+                        "published_at": published(date_text)})
         seen.add(url)
         if len(records) >= limit:
             break
@@ -282,9 +285,11 @@ def _download_url(base: str, link: Tag, source: str) -> str | None:
 def _body_root(soup: BeautifulSoup, source: str, base: str, *, has_attachments: bool = False) -> Tag:
     # Unlike the anonymous listing board, the existing article read contract
     # rejects authentication documents even when they reuse a content wrapper.
-    if is_login(str(soup)):
+    if is_login(soup):
         raise AppError("needs_login", "正文需要在学校页面登录。", source)
     for node in soup.select("title, h1, h2"):
+        if node.find_parent(["article", "main"]) or node.find_parent(id=["spanContent", "docContent", "vsb_content"]):
+            continue
         if re.fullmatch(r"(?:\d{3}\s*[-:：]?\s*)?(?:服务器内部错误|系统错误|网络错误|服务不可用|"
                         r"系统维护(?:中)?|服务维护(?:中)?|服务升级(?:中)?|访问被拒绝|页面不存在|"
                         r"Internal Server Error|Service Unavailable|Access Denied|Not Found)",
@@ -312,6 +317,10 @@ def _body_root(soup: BeautifulSoup, source: str, base: str, *, has_attachments: 
             if len(candidates) != 1:
                 raise _changed(source, "通知正文容器不唯一。")
             root = candidates[0]
+            if source == "oa" and selector in {"#content", "main"} and not (
+                has_attachments or root.select_one("p, table, section, #divInfo")
+            ):
+                raise _changed("oa", "页面只有通用容器，无法核对通知正文。")
             # A generic content wrapper containing only navigation is not an article.
             copy = BeautifulSoup(str(root), "html.parser")
             for node in copy.select("script, style, noscript, nav, header, footer, form"):
@@ -319,7 +328,7 @@ def _body_root(soup: BeautifulSoup, source: str, base: str, *, has_attachments: 
             for link in copy.select("a"):
                 if not _download_url(base, link, source):
                     link.decompose()
-            if not clean(copy.get_text(" ", strip=True)) and not has_attachments:
+            if not readable_text(copy) and not has_attachments:
                 raise _changed(source, "通知正文容器没有可识别的正文。")
             return root
     raise _changed(source, "未识别学校通知正文，未把整页模板当作全文。")
@@ -336,20 +345,15 @@ def parse_oa_article(html: str, base: str) -> dict:
         file_id = str(fields[0]["value"])
         if file_id in seen:
             continue
-        label = re.sub(r"附件\d+|下载", "", clean(row.get_text(" ", strip=True))).strip(" :：")
+        label = clean(row.get_text(" ", strip=True)).removesuffix(" 下载")
+        label = re.sub(r"^附件[0-9]+\s*[:：]\s*", "", label)
         attachments.append({"name": label or f"附件 {file_id}", "url": base +
                             f"/weaver/weaver.file.FileDownload?fileid={file_id}&download=1&requestid=0"})
         seen.add(file_id)
         if len(attachments) == 30:
             break
     root = _body_root(soup, "oa", base, has_attachments=bool(attachments))
-    body = text_body(str(root))
-    # Some HTTP 200 WebVPN interstitials have no password field or login title.
-    # Keep explicit OA articles about SSO usable; generic wrappers need stronger checks.
-    if (("无需安装客户端和插件" in body and "账号被禁用" in body)
-            or (root.get("id") not in {"spanContent", "docContent"}
-                and "统一身份认证" in body and "忘记密码" in body and len(body) < 500)):
-        raise AppError("needs_login", "OA 返回了认证提示页，原通知正文已保留。", "oa")
+    body = readable_text(root)[:60000]
     return {"body": body, "attachments": attachments}
 
 
@@ -368,10 +372,12 @@ def parse_public_article(html: str, base: str) -> dict:
                  if clean(node.get_text()).startswith(("发布日期：", "发布日期:"))]
         if len(titles) != 1 or not clean(titles[0].get_text()) or len(dates) != 1:
             raise _changed("public", "校团委文章缺少唯一标题或发布日期。")
-        return {"body": text_body(str(root)), "attachments": _public_attachments(scope, base),
+        attachments = _public_attachments(scope, base)
+        return {"body": readable_text(root)[:60000], "attachments": attachments,
                 "title": clean(titles[0].get_text(" ", strip=True)),
                 "published_at": _xtw_date(re.sub(r"^发布日期[：:]\s*", "", dates[0]))}
-    return {"body": text_body(str(root)), "attachments": _public_attachments(root, base)}
+    attachments = _public_attachments(root, base)
+    return {"body": readable_text(root)[:60000], "attachments": attachments}
 
 
 def _public_attachments(root: Tag, base: str) -> list[dict]:
@@ -398,10 +404,9 @@ def validate_public_attachment(html: str, base: str) -> None:
 def validate_attachment_page(html: str, base: str, source: str) -> None:
     """Reject known login/error/challenge documents without rejecting actual HTML files."""
     soup = BeautifulSoup(html, "html.parser")
-    if soup.select("input#codeValue, input[name=codeValue], #codeimg") or any(
-            re.search(r"请输入验证码|验证码下载|安全验证|访问验证", node.get_text()) for node in soup.select("h1, h2, title")):
+    if soup.select_one("input#codeValue, input[name=codeValue], #codeimg, input[autocomplete=one-time-code]"):
         raise AppError("interaction_required", "该附件下载需要学校验证码，请打开通知正文，在原网页自行查看附件。", source)
-    if is_login(html) or any(re.fullmatch(
+    if is_login(soup) or any(re.fullmatch(
             r"(?:\d{3}\s*[-:：]?\s*)?(?:Service Unavailable|Internal Server Error|Access Denied|Not Found|"
             r"服务器内部错误|系统错误|服务不可用|页面不存在|访问被拒绝|系统维护中?)",
             clean(node.get_text(" ", strip=True)), re.I) for node in soup.select("title, h1, h2")):

@@ -117,3 +117,12 @@ def test_protocol_drift_does_not_guess_a_branch(kind):
     with pytest.raises(AppError) as exc:
         device_protocol(kind)
     assert exc.value.code == "unsupported_device"
+
+
+@pytest.mark.parametrize("payload", [{"code": 500, "msg": "不能确认设备不在线"},
+                                     {"code": 502, "msg": "设备不在线"},
+                                     {"code": 502, "msg": "签名错误"}])
+def test_ambiguous_provider_messages_are_not_device_or_credential_states(payload):
+    with pytest.raises(AppError) as error:
+        parse_envelope(payload)
+    assert error.value.code == "source_error"

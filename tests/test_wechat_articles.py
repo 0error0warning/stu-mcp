@@ -237,3 +237,11 @@ def test_all_51_existing_tool_definitions_stay_identical():
     encoded = json.dumps(previous, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert len(previous) == 51
     assert hashlib.sha256(encoded).hexdigest() == "4a75a79ab8e073d187d5b2ae63b39da228e749a131d1c7d7798d7e92455df426"
+
+
+def test_article_retains_embedded_example_messages():
+    html = PAGE.replace(BODY, BODY + '<span class="weui_msg">环境异常</span>')
+    assert parse_article(html)["title"] == "合成文章"
+    with pytest.raises(AppError) as exc:
+        parse_article("<p>本篇讨论环境异常和参数错误的可能原因</p>")
+    assert exc.value.code == "schema_changed"

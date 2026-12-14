@@ -170,3 +170,11 @@ def test_anonymous_oa_board_may_share_page_with_login_form():
     html = '<input type="password"><a href="/newstemplateprotal.jsp?docid=1">合成公开通知</a>'
     with CampusHTTP("oa", transport=httpx.MockTransport(lambda _: httpx.Response(200, text=html))) as http:
         assert http.text("http://oa.stu.edu.cn/login/Login.jsp?logintype=1") == html
+
+
+@pytest.mark.parametrize("title", ["统一身份认证使用说明", "用户登录常见问题", "SSO Login announcement"])
+def test_login_related_article_title_is_not_session_evidence(title):
+    from stu_mcp.parsing import is_login
+
+    assert not is_login(f"<title>{title}</title><article>升级通知</article>")
+    assert is_login(f"<title>{title}</title><form><input type=password></form>")

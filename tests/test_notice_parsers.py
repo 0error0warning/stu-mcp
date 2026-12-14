@@ -251,7 +251,7 @@ def test_student_affairs_article_extracts_only_body_and_its_attachments():
     html = ('<nav>导航</nav><div id="cont">' + XSC_TITLE + XSC_DATE + XSC_BODY
             + '</div><div id="aside"><a href="/files/sidebar.pdf">侧栏附件</a></div><footer>页脚</footer>')
     assert parse_public_article(html, XSC_ARTICLE) == {
-        "body": "合成正文 正文附件",
+        "body": "合成正文\n正文附件",
         "attachments": [{"name": "正文附件", "url": "/files/article.docx"}],
     }
 
@@ -287,3 +287,16 @@ def test_student_affairs_body_contract_is_not_applied_to_other_pages(base):
     with pytest.raises(AppError) as error:
         parse_public_article('<div id="cont">' + XSC_TITLE + XSC_DATE + XSC_BODY + '</div>', base)
     assert error.value.code == "schema_changed"
+
+
+@pytest.mark.parametrize("meta,expected", [
+    ("", None), ("2026-12-15", "2026-12-15"), ("2026-12-15 2026-12-16", None), ("2026-02-30", None)])
+def test_event_date_in_title_is_never_a_publication_date(meta, expected):
+    html = f'<li><a href="/info/1001/2001.htm">2027-01-01 的活动</a><time>{meta}</time></li>'
+    assert parse_public(html, PUBLIC, "合成公告", 1)[0]["published_at"] == expected
+
+
+def test_html_attachment_heading_is_not_an_access_gate():
+    from stu_mcp.features.notices.parser import validate_attachment_page
+
+    validate_attachment_page("<h1>安全验证工作指南</h1><p>请阅读安全验证流程</p>", OA, "oa")

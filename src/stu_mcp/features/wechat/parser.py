@@ -6,7 +6,7 @@ from html import unescape
 
 from bs4 import BeautifulSoup
 
-from ...parsing import clean, stamp
+from ...parsing import clean, readable_text, stamp
 from ...runtime import AppError
 
 
@@ -31,15 +31,20 @@ def _literal(scripts: str, key: str) -> str:
     return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
-def _text(node) -> str:
-    for child in node.select("script, style, noscript, iframe, svg, form"):
-        child.decompose()
-    for br in node.select("br"):
-        br.replace_with("\n")
-    for block in node.select("p, section, div, li, h1, h2, h3, h4, blockquote, tr"):
-        block.append("\n")
-    lines = [re.sub(r"\s+", " ", line).strip() for line in node.get_text().splitlines()]
-    return "\n".join(line for line in lines if line)
+def _check_interstitial(soup) -> None:
+    """Only classify an isolated service message, never phrases in article prose."""
+    gate = soup.select_one(".weui-msg__text-area, #js_verify, .weui_msg")
+    if gate and gate.get("id") == "js_verify":
+        raise AppError("captcha_required", "来源要求人工验证，请在原文页面检查。", "wechat")
+    prompt = gate or soup.select_one("h1, h2, title") or soup
+    message = clean(prompt.get_text(" ", strip=True)).rstrip("。！!")
+    if message in {"访问过于频繁", "操作过于频繁"}:
+        raise AppError("rate_limited", "来源限制访问频率，请稍后重试。", "wechat")
+    if message in {"环境异常", "完成验证后即可继续访问", "安全验证", "请输入验证码"}:
+        raise AppError("captcha_required", "来源要求人工验证，请在原文页面检查。", "wechat")
+    if message in {"参数错误", "该内容已被发布者删除", "此内容已被删除", "内容已被删除",
+                   "该内容无法查看", "此内容因违规无法查看", "链接已过期"}:
+        raise AppError("article_unavailable", "文章链接无效、已删除或当前不可查看，请核对原文。", "wechat")
 
 
 def parse_article(html: str) -> dict:
@@ -65,37 +70,20 @@ def parse_article(html: str) -> dict:
     method, body, image_count = "dom", "", 0
     if node is not None:
         image_count = len(node.select("img"))
-        body = _text(node)
-    if len(re.sub(r"\s", "", body)) < 20:
+        body = readable_text(node)
+    if len("".join(body.split())) < 20:
         literal = _literal(scripts, "content_noencode")
         if literal:
             method = "content_noencode"
             fragment = BeautifulSoup(unescape(literal), "html.parser")
             image_count = len(fragment.select("img"))
-            body = _text(fragment)
+            body = readable_text(fragment)
 
-    # A valid article may itself discuss CAPTCHA or deletion. Only classify a
-    # dedicated interstitial, or the page without usable article identity/body.
-    gate = soup.select_one(".weui-msg__text-area, #js_verify, .weui_msg")
-    hint = gate.get_text(" ", strip=True) if gate else ""
-    if not hint and (not title or len(body.strip()) < 20):
-        for script in soup.select("script, style, noscript"):
-            script.decompose()
-        hint = soup.get_text(" ", strip=True)
-    states = (
-        ("rate_limited", ("访问过于频繁", "操作过于频繁", "请稍后再试"), "来源限制访问频率，请稍后重试。"),
-        ("captcha_required", ("环境异常", "完成验证后即可继续访问", "安全验证", "请输入验证码"),
-         "来源要求人工验证；未读取到正文，请在原文页面检查。"),
-        ("article_unavailable", ("参数错误", "该内容已被发布者删除", "此内容已被删除", "内容已被删除",
-                                 "该内容无法查看", "此内容因违规无法查看", "链接已过期"),
-         "文章链接无效、已删除或当前不可查看，请核对原文。"),
-    )
-    for code, markers, message in states:
-        if any(marker in hint for marker in markers):
-            raise AppError(code, message, "wechat")
+    if not (title and (account or published) and body):
+        _check_interstitial(soup)
     if not title or not (account or published):
         raise AppError("schema_changed", "未识别到完整文章元数据；未把页面当成正文。", "wechat")
-    if len(re.sub(r"\s", "", body)) < 20:
+    if len("".join(body.split())) < 20:
         raise AppError("insufficient_content", "正文不足 20 个非空白字符，可能是纯图片、音视频或尚未加载；未做 OCR。", "wechat")
     return {"title": title, "account": account or None, "author": author or None,
             "published_at": published or None, "text": body, "extraction": method,

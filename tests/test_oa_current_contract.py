@@ -91,7 +91,7 @@ def test_http200_interstitial_must_not_replace_cached_article(app, monkeypatch, 
     monkeypatch.setattr(collectors, "CampusHTTP", lambda source: CampusHTTP(source, transport=mock))
     with pytest.raises(AppError) as exc:
         app.notice("demo", refresh=True)
-    assert exc.value.code == "needs_login" and app.store.get("demo") == before
+    assert exc.value.code == "schema_changed" and app.store.get("demo") == before
     tip = "统一身份认证服务升级，忘记密码请咨询服务台。"
     assert parse_oa_article(f'<span id="spanContent">{tip}</span>', HOST)["body"] == tip
 
@@ -219,3 +219,17 @@ def test_unrelated_download_navigation_is_not_an_oa_attachment():
     markup = ('<nav><a href="/download.php?id=42">下载导航</a></nav>'
               '<span id="spanContent">合成正文</span>')
     assert parse_oa_article(markup, HOST) == {"body": "合成正文", "attachments": []}
+
+
+def test_authentication_notice_with_gateway_phrases_is_a_valid_oa_article():
+    title = "<title>关于统一身份认证和 WebVPN 升级的通知</title>"
+    html = (title + '<span id="spanContent"><p>无需安装客户端和插件，账号被禁用请联系学校。</p>'
+            '<p>忘记密码请查阅帮助。</p><table><tr><td>时间</td><td>周一</td></tr></table></span>')
+    assert parse_oa_article(html, HOST)["body"].splitlines() == [
+        "无需安装客户端和插件，账号被禁用请联系学校。", "忘记密码请查阅帮助。", "时间 | 周一"]
+
+
+def test_oa_attachment_filename_preserves_download_and_attachment_words():
+    html = ('<span id="spanContent">正文</span><div id="accessory_dsp_tr1">'
+            '<input name="accessory" value="114">附件1：下载器附件2说明.pdf 下载</div>')
+    assert parse_oa_article(html, HOST)["attachments"][0]["name"] == "下载器附件2说明.pdf"
