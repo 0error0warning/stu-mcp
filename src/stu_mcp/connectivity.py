@@ -24,7 +24,7 @@ import httpx
 
 from .access_policy import POLICIES
 from .execution import execution_context
-from .network import TransportEvidence, failure_layer
+from .network import TransportEvidence, failure_layer, homepage_tls
 from .runtime import AppError
 
 # Exact business identities, not arbitrary URLs or SSO callback tickets.
@@ -99,7 +99,8 @@ def _http(url: str, proxy: str | None = None) -> dict:
     try:
         # Do not follow or expose a CAS query, read a response body, send cookies,
         # use env credentials, disable TLS verification or retry a failed GET.
-        with (httpx.Client(trust_env=False, proxy=proxy, timeout=4, follow_redirects=False) as client,
+        verify = homepage_tls() if url == "https://www.stu.edu.cn/" else True
+        with (httpx.Client(trust_env=False, verify=verify, proxy=proxy, timeout=4, follow_redirects=False) as client,
               client.stream("GET", url, extensions={"trace": evidence.trace}) as response):
             status = response.status_code
             ready = 200 <= status < 300

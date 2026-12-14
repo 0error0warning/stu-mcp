@@ -178,3 +178,40 @@ def test_login_related_article_title_is_not_session_evidence(title):
 
     assert not is_login(f"<title>{title}</title><article>升级通知</article>")
     assert is_login(f"<title>{title}</title><form><input type=password></form>")
+
+
+def test_homepage_tls_compatibility_is_verified_and_scoped_to_anonymous_public_reads(monkeypatch):
+    import ssl
+
+    policies = []
+    default = httpx.create_ssl_context(trust_env=False)
+
+    def capture_transport(*, verify, trust_env):
+        assert not trust_env
+        policies.append(verify)
+        return httpx.MockTransport(lambda req: httpx.Response(200, text="www-only"))
+
+    client = httpx.Client
+    options = []
+
+    def capture_client(**kwargs):
+        options.append(kwargs)
+        return client(**kwargs)
+
+    monkeypatch.setattr(httpx, "HTTPTransport", capture_transport)
+    monkeypatch.setattr(httpx, "Client", capture_client)
+    with CampusHTTP("public") as http:
+        assert len(policies) == 1 and set(options[0]["mounts"]) == {"https://www.stu.edu.cn"}
+        assert options[0]["verify"] is True and options[0]["trust_env"] is False
+        assert http.text("https://www.stu.edu.cn/test") == "www-only"
+    context = policies[0]
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    assert context.minimum_version >= ssl.TLSVersion.TLSv1_2 and context.security_level >= default.security_level
+    extra = {c["name"] for c in context.get_ciphers()} - {c["name"] for c in default.get_ciphers()}
+    assert extra <= {"AES256-SHA"}
+    for source, state in (("mystu", None), ("oa", None), ("public", {}), ("jw", {})):
+        with CampusHTTP(source, state):
+            assert len(policies) == 1
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, text="test-only"))
+    with CampusHTTP("public", transport=transport) as http:
+        assert http.text("https://www.stu.edu.cn/test") == "test-only" and len(policies) == 1

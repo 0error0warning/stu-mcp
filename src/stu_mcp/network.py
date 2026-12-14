@@ -158,6 +158,14 @@ def scoped_state(state: dict, source: str) -> dict:
     return result
 
 
+def homepage_tls() -> ssl.SSLContext:
+    """Only the anonymous www.stu.edu.cn origin needs this additional TLS 1.2 suite."""
+    context = httpx.create_ssl_context(trust_env=False)
+    suites = [cipher["name"] for cipher in context.get_ciphers()]
+    context.set_ciphers(":".join([*suites, "AES256-SHA"]))
+    return context
+
+
 class CampusHTTP:
     def __init__(self, source: str, state: dict | None = None, *, transport=None, allow_legacy_http: bool = False,
                  allow_oa_http: bool = False):
@@ -197,7 +205,10 @@ class CampusHTTP:
             headers["xtbz"] = "ykt"
             if authorization := scoped_state(state or {}, source).get("yuketang_authorization"):
                 headers["Authorization"] = authorization
-        self.client = httpx.Client(cookies=cookies, headers=headers, verify=True, trust_env=False,
+        mounts = {}
+        if source == "public" and not self.authenticated and transport is None:
+            mounts["https://www.stu.edu.cn"] = httpx.HTTPTransport(verify=homepage_tls(), trust_env=False)
+        self.client = httpx.Client(cookies=cookies, headers=headers, verify=True, trust_env=False, mounts=mounts,
                                    timeout=httpx.Timeout(18, connect=AUTH_CONNECT_SECONDS),
                                    follow_redirects=False, transport=transport)
         self.requests = 0
