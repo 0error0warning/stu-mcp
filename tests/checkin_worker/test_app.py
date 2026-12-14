@@ -669,10 +669,13 @@ def test_login_probe_error_does_not_invent_expiration_and_can_recover(controller
 
 def test_submission_timeout_is_unknown_result_not_false_success(controller):
     connect(controller)
-    controller._bridge._api.sign_by_code = Mock(side_effect=__import__("requests").Timeout("private-error"))
+    api = controller._bridge._api
+    api.sign_by_code = Mock(side_effect=__import__("requests").Timeout("private-error"))
+    api.fetch_activities = Mock(wraps=api.fetch_activities)
     controller.start(["course-a"], 30)
-    wait_for(lambda: controller.results()["items"])
+    wait_for(lambda: api.fetch_activities.call_count >= 3)
     controller.pause()
+    assert api.sign_by_code.call_count == 1
     result = controller.results()["items"][0]
     assert result["status"] == "error" and result["evidence"] == "local_error"
     assert controller.snapshot()["last_confirmed_at"] == 0

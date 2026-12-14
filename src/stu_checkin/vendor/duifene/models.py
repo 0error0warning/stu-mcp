@@ -86,5 +86,6 @@ class Outcome(Enum):
     SIGNED = "signed"
     FAILED = "failed"
     UNCONFIRMED = "unconfirmed"
+    ERROR = "error"
     SKIPPED = "skipped"
     DEFERRED = "deferred"  # 条件未满足，保留待下一轮

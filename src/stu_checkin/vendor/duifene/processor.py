@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
+
+from requests.exceptions import RequestException
 
 from .api import DuifeneApi
 from .config import IniStore
@@ -150,7 +153,7 @@ class ActivityProcessor:
             self._log_course(course, f"活动 {activity.id} {exc!s}")
             return Outcome.DEFERRED
         # An ambiguous receipt is not a reason to repeat a write on every poll.
-        if outcome in {Outcome.SIGNED, Outcome.UNCONFIRMED}:
+        if outcome in {Outcome.SIGNED, Outcome.UNCONFIRMED, Outcome.ERROR}:
             self._handled.add(activity.id)
             if str(activity.id) == self._push.subscribed_id:
                 self._push.stop()
@@ -167,12 +170,12 @@ class ActivityProcessor:
         self._log_attempt(
             activity.id, course, f"活动 {activity.id} 提交签到码"
         )
-        return self._report(activity.id, self._api.sign_by_code(activity.code), course)
+        return self._submit(activity.id, course, self._api.sign_by_code, activity.code)
 
     def _sign_qr(self, activity: CheckInActivity, course: Course) -> Outcome:
         """二维码签到。"""
         self._log_attempt(activity.id, course, f"活动 {activity.id} 提交二维码签到")
-        return self._report(activity.id, self._api.sign_by_qr(activity.id), course)
+        return self._submit(activity.id, course, self._api.sign_by_qr, activity.id)
 
     def _sign_hanzi(self, activity: CheckInActivity, course: Course) -> Outcome:
         """汉字签到：取正确顺序后按序提交。"""
@@ -180,7 +183,7 @@ class ActivityProcessor:
         if not answer:
             return Outcome.DEFERRED
         self._log_attempt(activity.id, course, f"活动 {activity.id} 提交汉字签到")
-        return self._report(activity.id, self._api.sign_by_code(answer), course)
+        return self._submit(activity.id, course, self._api.sign_by_code, answer)
 
     def _sign_location(self, activity: CheckInActivity, course: Course) -> Outcome:
         """定位签到：坐标取自 WS 推送 → 缓存 → 反推。
@@ -252,7 +255,13 @@ class ActivityProcessor:
         """仅接受已核实的整条回执。含否定、引用或额外说明时待核实。"""
         return isinstance(message, str) and message.strip().rstrip("！!。") == "签到成功"
 
-    def _report(self, activity_id: str, message: str | None, course: Course) -> Outcome:
+    def _submit(self, activity_id: str, course: Course, send: Callable[[str], str | None], value: str) -> Outcome:
+        try:
+            message = send(value)
+        except RequestException:
+            # A lost reply does not prove the platform received nothing.
+            self._log_result(activity_id, course, "未收到有效回执，请在平台核对")
+            return Outcome.ERROR
         if self._is_signed(message):
             self._log_result(activity_id, course, "签到成功")
             return Outcome.SIGNED

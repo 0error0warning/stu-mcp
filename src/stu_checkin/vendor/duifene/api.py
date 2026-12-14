@@ -299,7 +299,8 @@ class DuifeneApi:
         )
         if response.status_code != 200:
             return None
-        return response.json().get("msgbox", "")
+        data = response.json()
+        return data.get("msgbox") if isinstance(data, dict) else None
 
     def sign_by_qr(self, state: str) -> str:
         """以活动 ID 作为 state 完成二维码签到。
