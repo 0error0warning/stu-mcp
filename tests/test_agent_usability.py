@@ -233,7 +233,9 @@ async def test_machine_readable_source_backend_and_status_choices(host):
 @pytest.mark.asyncio
 async def test_notice_parameter_bounds_are_visible_before_the_agent_calls(host):
     tools = {tool.name: tool for tool in await build_server(host=host).list_tools()}
-    bounds = {"search_notices": {"limit": (1, 100), "offset": (0, 10000)},
+    assert tools["get_task_detail"].annotations.open_world_hint is True
+    bounds = {"get_task_detail": {"question_offset": (0, 199)},
+              "search_notices": {"limit": (1, 100), "offset": (0, 10000)},
               "refresh_source": {"limit": (1, 100)},
               "get_notice": {"offset": (0, 60000), "max_chars": (1, 20000)},
               "read_attachment": {"index": (0, None)}}

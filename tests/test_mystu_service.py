@@ -216,7 +216,8 @@ def test_detail_loss_keeps_only_same_occurrence_last_known_date(app, session, mo
         assert stale["due_at_status"] == "last_known" and stale["due_at"] == first["due_at"]
         assert stale["due_at_checked_at"] == first["collected_at"] and stale["status"] == "done"
         assert stale["school_status"] is None and stale["last_known_school_status"] == "未提交"
-    assert refresh('<div id="intro">说明</div>')["due_at_status"] == "last_known"
+    no_field = refresh('<div id="intro">说明</div>')
+    assert no_field["due_at_status"] == "not_found_in_detail" and no_field["due_at"] is None
     assert refresh("<dl><dt>截止时间</dt><dd>无截止时间</dd></dl>")["due_at"] is None
     refresh("<dl><dt>截止时间</dt><dd>2027-01-23 20:30</dd></dl>")
     state["courses"][0]["attendanceYear"] = 2027
@@ -248,6 +249,7 @@ def test_agent_can_inspect_one_task_and_refresh_it_without_changing_cache(app, s
     fresh = app.task_detail(tid, True)
     assert state["requests"] == [("text", ASSIGNMENT)]
     assert not fresh["cached"] and fresh["item"]["status"] == "done" and fresh["item"]["body"] == "修改后的要求"
+    assert fresh["item"]["due_at_status"] == "not_found_in_detail"
     assert "evidence" not in fresh["item"] and app.task_detail(tid) == cached
 
 
@@ -275,3 +277,25 @@ def test_non_task_or_action_urls_are_never_fetched(synthetic_school, path):
     with MystuAdapter(vault, http_factory=factory) as adapter, pytest.raises(AppError) as error:
         adapter.assignment("https://my.stu.edu.cn" + path, "assignment")
     assert error.value.code == "unsupported_activity" and not state["requests"]
+
+
+def test_previous_detail_and_receipt_survive_bad_legacy_date_and_later_errors(app):
+    from stu_mcp.sync import CourseSync
+
+    scope = CourseSync(frozenset({"1"}), "2026-1")
+    base = {"kind": "task", "id": "sample", "course_id": "1", "semester": "2026-1", "url": ASSIGNMENT}
+    good = base | {"detail_status": "read", "due_at": "旧版日期", "body": "上次正文",
+                   "evidence": {"actions": ["保存"]}, "school_status": "未提交"}
+    app.store.save_batch("mystu", [good], private=True, sync=scope)
+    then = app.store.get("sample")["collected_at"]
+    for reason in ("limit_reached", "unavailable"):
+        app.store.save_batch("mystu", [base | {"detail_status": reason, "body": "摘要" * 200}],
+                             private=True, sync=scope)
+        task = app.query("task", source="mystu")["items"][0]
+        assert task["next_call"]["arguments"] == {"item_id": "sample", "refresh": True}
+        assert "last_known_detail" not in task and not task.get("due_at")
+        assert task["last_known_school_status"] == "未提交"
+        old = app.task_detail("sample")["item"]["last_known_detail"]
+        assert old == {"body": "上次正文", "evidence": good["evidence"], "collected_at": then}
+    app.store.save_batch("mystu", [base | {"detail_status": "read", "body": "更新"}], private=True, sync=scope)
+    assert "last_known_detail" not in app.task_detail("sample")["item"]

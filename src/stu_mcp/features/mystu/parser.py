@@ -372,6 +372,7 @@ def parse_assignment(html: str, moodle_type: str | None = None) -> dict:
         result["due_at_status"] = "removed" if fields["due_at"].casefold() in NO_DUE_DATE else "unparsed"
     elif moodle_type == "quiz" and result.get("closes_at"):
         result.update(due_at=result["closes_at"], due_at_source="close_time")
+    result.setdefault("due_at_status", "available" if result["due_at"] else "not_found_in_detail")
     return result
 
 

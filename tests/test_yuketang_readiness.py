@@ -55,7 +55,7 @@ def test_subjective_textbook_reference_is_preserved_for_the_agent():
     report = inspect_exercise(data).report
     assert report["questions"][0]["options_expected"] is False
     assert "missing_options" not in report["issues"]
-    assert report["structure_complete"] and report["status"] == "needs_visual_review"
+    assert report["structure_complete"] and report["status"] == "ok"
     assert report["questions"][0]["body"]["text"] == "教材 P27, 1、2 题"
     assert report["issues"] == [] and report["answerability"] == "not_assessed"
 
@@ -68,6 +68,7 @@ def test_obfuscated_font_never_exposed_as_readable_chinese_and_stays_with_snapsh
     data["font"] = data["font"].replace("first", "second")
     second = inspect_exercise(data)
     assert first.font_url != second.font_url
+    assert first.report["status"] == "needs_visual_review" and first.report["next_action"] == "review_original"
     assert first.report["encrypted_font"] and "假汉字" not in json.dumps(first.report, ensure_ascii=False)
     assert "假汉字" in first.markup  # Retained only for the paired-font renderer, never reported as decoded text.
     data["font"] = None
@@ -226,3 +227,35 @@ def test_agent_task_detail_reads_only_the_selected_homework(app, session, monkey
         assert task["exercise"]["questions"][0]["body"]["text"].endswith("等于几？")
         assert "SYNTHETIC_" not in json.dumps(result)
     assert sent == ["GET", "GET"] and "exercise" not in app.store.get("sample")
+
+
+@pytest.mark.parametrize("invalid", ["not-numeric", "0", "001", "-1", None])
+def test_task_list_does_not_suggest_unusable_homework_links(app, invalid):
+    app.store.save_batch("yuketang", [item() | {"id": "sample", "leaf_id": invalid}], private=True)
+    assert "next_call" not in app.query("task", source="yuketang")["items"][0]
+
+
+def test_long_homework_pages_keep_whole_questions_and_dont_return_answer_keys(app, session, monkeypatch):
+    app.vault.save("yuketang", session)
+    app.store.save_batch("yuketang", [item() | {"id": "sample"}], private=True)
+    data = exercise()
+    data["problems"] = [copy.deepcopy(data["problems"][0]) for _ in range(8)]
+    for index, problem in enumerate(data["problems"]):
+        problem["problem_id"] = problem["content"]["ProblemID"] = index + 1
+        problem["content"]["Body"] = "正文" * 5000
+
+    def respond(request):
+        payload = leaf() if "leaf_info" in request.url.path else {"success": True, "data": data}
+        return httpx.Response(200, json=payload)
+
+    monkeypatch.setattr("stu_mcp.app.CampusHTTP", lambda source, state: CampusHTTP(
+        source, transport=httpx.MockTransport(respond)))
+    first = app.task_detail("sample", True)
+    page = first["item"]["exercise"]
+    assert page["status"] == "ok" and page["question_count"] == 8 and "next_action" not in page
+    assert len(json.dumps(page, ensure_ascii=False)) <= 60000
+    assert first["next_call"]["tool"] == "get_task_detail"
+    last = app.task_detail(**first["next_call"]["arguments"])
+    questions = page["questions"] + last["item"]["exercise"]["questions"]
+    assert "next_call" not in last and [q["index"] for q in questions] == list(range(8))
+    assert all(len(q["body"]["text"]) == 10000 for q in questions) and "SYNTHETIC_" not in str(questions)

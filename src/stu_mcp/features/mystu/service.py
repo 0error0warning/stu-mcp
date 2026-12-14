@@ -54,16 +54,15 @@ def mystu(vault: Vault, limit: int, *, http_factory=CampusHTTP) -> Collection:
                     elif kind == "task" and link:
                         result.limited = True
                         detail.update(detail_status="limit_reached")
-                    if not detail.get("due_at") and not detail.get("due_at_status") and activity.due_at:
+                    if activity.due_at and detail.get("due_at_status") in {None, "not_found_in_detail"}:
                         detail.update(due_at=activity.due_at, due_at_source="activity")
                     if kind == "task":
                         if activity.due_at and activity.due_at != detail.get("due_at"):
                             detail["activity_due_at"] = activity.due_at
                         if detail.get("due_at"):
                             detail["due_at_status"] = "available"
-                        elif "due_at_status" not in detail:
-                            status = detail["detail_status"]
-                            detail["due_at_status"] = "not_found_in_detail" if status == "read" else "detail_" + status
+                        else:
+                            detail.setdefault("due_at_status", "detail_" + detail["detail_status"])
                     body = detail.pop("description", None) or activity.description
                     result.items.append({"id": aid, "kind": kind, "title": activity.title, "course": name,
                                          **provenance, "url": link or None, "category": activity.category,

@@ -1,4 +1,6 @@
+import json
 import os
+from pathlib import Path
 
 import pytest
 from mcp import ClientSession, StdioServerParameters
@@ -23,6 +25,9 @@ async def test_real_stdio_handshake_schema_and_feature_gating(tmp_path):
         assert initialized.server_info.name == "stu-mcp"
         tools = await client.list_tools()
         names = {t.name for t in tools.tools}
+        contract = Path(__file__).parents[1] / "scripts" / "mcp-tool-contract.json"
+        expected = json.loads(contract.read_text(encoding="utf8"))["tools"]
+        assert {t.name: t.description for t in tools.tools} == {t["name"]: t["description"] for t in expected}
         assert {"get_capabilities", "refresh_source", "get_grades", "get_tasks", "get_task_detail", "open_setup"}.issubset(names)
         assert len(names) == 54
         assert "report_feedback" in names

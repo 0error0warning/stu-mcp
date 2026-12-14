@@ -39,10 +39,26 @@ class YuketangAdapter:
     def __exit__(self, *args):
         return self._manager.__exit__(*args)
 
-    def homework(self, item: dict) -> dict:
+    def homework(self, item: dict, offset: int = 0) -> dict:
         report = inspect_exercise(read_homework(self._http, item)).report
-        if len(json.dumps(report, ensure_ascii=False)) > 60000:
-            raise AppError("response_too_large", "作业题面过长，请在雨课堂原页面核对。", "yuketang")
+        questions = report.pop("questions")
+        if offset and offset >= len(questions):
+            raise AppError("invalid_offset", "题目偏移已超出当前作业范围，请从头读取。", "yuketang")
+        page = []
+        report.update(questions=page, question_offset=offset, next_question_offset=None)
+        # Keep options together with the question. Leave space for separators and the next offset.
+        remaining = 60000 - len(json.dumps(report, ensure_ascii=False))
+        if remaining < 0:
+            raise AppError("response_too_large", "作业说明过长，请在雨课堂原页面核对。", "yuketang")
+        for question in questions[offset:]:
+            length = len(json.dumps(question, ensure_ascii=False)) + 2
+            if length > remaining:
+                if not page:
+                    raise AppError("response_too_large", "单题内容过长，请在雨课堂原页面核对。", "yuketang")
+                report["next_question_offset"] = offset + len(page)
+                break
+            remaining -= length
+            page.append(question)
         return report
 
     def inventory(self, retain: frozenset[tuple[str, str]] = frozenset()) -> Inventory:

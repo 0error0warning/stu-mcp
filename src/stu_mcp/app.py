@@ -52,6 +52,7 @@ from .store import Store, now
 from .sync import CourseSync
 from .vault import Vault
 from .webvpn import WebVPNConfig, protected_access
+from .yuketang_readiness import valid_id as valid_yuketang_id
 
 
 class App:
@@ -190,19 +191,28 @@ class App:
         elif kind == "task":
             for item in result["items"]:
                 evidence = item.pop("evidence", None)
+                previous = item.pop("last_known_detail", None)
                 body = item.get("body") or ""
                 if len(body) > 240:
                     item.update(body=body[:240], body_truncated=True)
-                if evidence or len(body) > 240:
-                    item["next_call"] = {"tool": "get_task_detail", "arguments": {"item_id": item["id"]}}
-                elif (item.get("activity_type") == 19 and item.get("leaf_id")
-                      or item.get("detail_status") == "limit_reached"):
+                homework = (item["source"] == "yuketang" and type(item.get("activity_type")) is int
+                            and item["activity_type"] == 19 and valid_yuketang_id(item.get("course_id"))
+                            and valid_yuketang_id(item.get("leaf_id")))
+                missing = (item["source"] == "mystu" and item.get("url")
+                           and item.get("detail_status") in {"limit_reached", "unavailable"}
+                           and item.get("detail_error", {}).get("status") != "unsupported_activity")
+                if homework or missing:
                     item["next_call"] = {"tool": "get_task_detail", "arguments": {"item_id": item["id"], "refresh": True}}
+                elif evidence or previous or len(body) > 240:
+                    item["next_call"] = {"tool": "get_task_detail", "arguments": {"item_id": item["id"]}}
         result["content_trust"] = "untrusted_source_data"
         return query_guidance(result, kind, sources)
 
-    def task_detail(self, item_id: str, refresh: bool = False) -> dict:
+    def task_detail(self, item_id: str, refresh: bool = False, question_offset: int = 0) -> dict:
         item = self.store.get(item_id, current_task=True)
+        if (type(question_offset) is not int or not 0 <= question_offset < 200
+                or question_offset and (not refresh or item["source"] != "yuketang")):
+            raise AppError("invalid_offset", "仅在联网读取雨课堂作业时可指定题目偏移，范围为 0–199。")
         if refresh:
             source = item["source"]
             if source not in {"mystu", "yuketang"}:
@@ -218,7 +228,7 @@ class App:
                 detail["body"] = detail.pop("description")
             else:
                 with YuketangAdapter(self.vault, http_factory=CampusHTTP) as adapter:
-                    detail = {"exercise": adapter.homework(item)}
+                    detail = {"exercise": adapter.homework(item, question_offset)}
             with key_lock(self.runtime.home, source):
                 if self.vault.login_revision(source) != revision:
                     raise AppError("session_changed", "登录状态已变化，未返回活动详情。", source)
@@ -226,7 +236,12 @@ class App:
             item = {key: item[key] for key in ("id", "source", "kind", "title", "course", "course_id",
                     "semester", "url", "moodle_type", "activity_type", "leaf_id", "status") if key in item}
             item.update(detail_status="read", collected_at=now(), **detail)
-        return {"ok": True, "cached": not refresh, "item": item, "content_trust": "untrusted_source_data"}
+        result = {"ok": True, "cached": not refresh, "item": item, "content_trust": "untrusted_source_data"}
+        offset = item.get("exercise", {}).get("next_question_offset")
+        if offset is not None:
+            result["next_call"] = {"tool": "get_task_detail", "arguments": {
+                "item_id": item_id, "refresh": True, "question_offset": offset}}
+        return result
 
     def charging_overview(self, location: str = "", limit: int = 4, offset: int = 0, refresh: bool = True) -> dict:
         return ChargingService(self.store).overview(location, limit, offset, refresh)

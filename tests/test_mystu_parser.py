@@ -117,7 +117,7 @@ def test_elc_unrecognized_or_ambiguous_page_is_not_empty(html, code):
 def test_recognized_assignment_without_deadline_remains_a_successful_read(html):
     result = parse_assignment(html)
     assert result["due_at"] is None
-    assert set(result) == {"due_at", "school_status", "description"}
+    assert result["due_at_status"] == "not_found_in_detail"
 
 
 def test_assignment_container_order_and_optional_fields_keep_recognized_values():

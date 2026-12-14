@@ -116,6 +116,7 @@ def parser() -> argparse.ArgumentParser:
     card_transactions.add_argument("--transaction-type", default="", help="来源提供的类型值；留空为全部")
     detail = sub.add_parser("task-detail", help="查看缓存的任务详情与学校原文")
     detail.add_argument("item_id")
+    detail.add_argument("--question-offset", type=int, default=0, help="雨课堂长作业题号偏移，从 0 开始，需 --refresh")
     detail.add_argument("--refresh", action="store_true", help="只读单项 MySTU 详情或雨课堂个人作业题面，不覆盖缓存")
     task = sub.add_parser("task-status", help="更新本机待办状态，不提交学校作业")
     task.add_argument("item_id")
@@ -445,7 +446,7 @@ def _dispatch(args) -> int:
         if args.command == "card-transactions":
             return emit(app.campus_card_transactions(args.start_date, args.end_date, args.transaction_type))
         if args.command == "task-detail":
-            return emit(app.task_detail(args.item_id, args.refresh))
+            return emit(app.task_detail(args.item_id, args.refresh, args.question_offset))
         if args.command == "task-status":
             return emit(app.store.set_task_status(args.item_id, args.status))
         if args.command == "profile":

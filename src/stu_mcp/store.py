@@ -25,20 +25,27 @@ def _keep_last_mystu_detail(item: dict, old: dict) -> None:
         item.get(key) != old.get(key) for key in ("url", "course_id", "semester")
     ):
         return
-    if not item.get("due_at") and item.get("due_at_status") not in {"removed", "unparsed"} and old.get("due_at"):
+    if item.get("detail_status") == "read":
+        return
+    if not item.get("due_at") and old.get("due_at"):
         try:
             datetime.fromisoformat(old["due_at"])
         except (ValueError, TypeError):
-            return  # Older builds stored unparsed text in the date field.
-        item.update(due_at=old["due_at"], due_at_status="last_known",
-                    due_at_source=old.get("due_at_source", "previous"),
-                    due_at_checked_at=old.get("due_at_checked_at") or old["collected_at"],
-                    due_at_refresh_status=item.get("due_at_status"))
-    if item.get("detail_status") != "read":
-        previous = old.get("school_status") or old.get("last_known_school_status")
-        if previous:
-            item.update(last_known_school_status=previous,
-                        school_status_checked_at=old.get("school_status_checked_at") or old["collected_at"])
+            pass  # A legacy free-text date says nothing about the other fields.
+        else:
+            item.update(due_at=old["due_at"], due_at_status="last_known",
+                        due_at_source=old.get("due_at_source", "previous"),
+                        due_at_checked_at=old.get("due_at_checked_at") or old["collected_at"],
+                        due_at_refresh_status=item.get("due_at_status"))
+    previous = old.get("school_status") or old.get("last_known_school_status")
+    if previous:
+        item.update(last_known_school_status=previous,
+                    school_status_checked_at=old.get("school_status_checked_at") or old["collected_at"])
+    if old.get("detail_status") == "read" and (old.get("body") or old.get("evidence")):
+        item["last_known_detail"] = {key: old[key] for key in
+                                     ("body", "description_truncated", "evidence", "collected_at") if key in old}
+    elif old.get("last_known_detail"):
+        item["last_known_detail"] = old["last_known_detail"]
 
 
 def _normalize_oa_links(item: dict, private: bool) -> None:

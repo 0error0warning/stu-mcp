@@ -29,8 +29,12 @@ SAFE_TAGS = {"p", "div", "span", "br", "strong", "b", "em", "i", "u", "s", "sub"
 DROP_TAGS = {"script", "style", "iframe", "object", "embed", "input", "button", "form", "link", "meta"}
 
 
+def valid_id(value: object) -> bool:
+    return isinstance(value, (int, str)) and re.fullmatch(r"[1-9][0-9]{0,19}", str(value)) is not None
+
+
 def numeric(value: object) -> str:
-    if isinstance(value, bool) or not re.fullmatch(r"[1-9][0-9]{0,19}", str(value)):
+    if not valid_id(value):
         raise AppError("schema_changed", "雨课堂资源标识无法识别，已停止读取。", "yuketang")
     return str(value)
 
@@ -78,7 +82,7 @@ def _fragment(raw: object) -> tuple[dict, str]:
     encrypted = bool(soup.select(f".{FONT_CLASS}"))
     plain = BeautifulSoup(str(soup), "html.parser")
     for span in plain.select(f".{FONT_CLASS}"):
-        span.string = "[动态字体文字：请核对渲染图]"
+        span.string = "[动态字体文字，请核对原页面]"
     text = plain.get_text(" ", strip=True)
     if not text and not images:
         issues.add("empty_content")
@@ -175,13 +179,16 @@ def inspect_exercise(data: dict) -> Inspection:
         all_issues.append("missing_font")
     if not questions:
         all_issues.append("empty_problem_list")
-    report = {"ok": True, "status": "incomplete" if all_issues else "needs_visual_review",
+    status = "incomplete" if all_issues else "needs_visual_review" if encrypted_any else "ok"
+    report = {"ok": True, "status": status,
               "source": "yuketang", "question_count": len(questions), "questions": questions,
               "description": description,
               "issues": all_issues, "encrypted_font": encrypted_any,
               "structure_complete": bool(questions) and not (set(all_issues) - REVIEW_ISSUES),
               "semantic_completeness": "not_verified", "answerability": "not_assessed",
-              "content_trust": "untrusted_source_data", "next_action": "review_original_and_rendered_content"}
+              "content_trust": "untrusted_source_data"}
+    if status != "ok":
+        report["next_action"] = "review_original"
     return Inspection(report, "".join(sections), font if encrypted_any else None)
 
 
