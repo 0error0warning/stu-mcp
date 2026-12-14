@@ -400,13 +400,15 @@ def build_server(app: App | None = None, *, checkin: CheckinClient | None = None
     @tool()
     def get_courses(source: CourseSource = "all", query: str = "", limit: PageLimit = 20,
                     offset: PageOffset = 0) -> dict[str, Any]:
-        """读取 MySTU/雨课堂课程缓存；各来源独立登录，使用最新可用学期。"""
+        """读取课程缓存。MySTU 取最新学期，雨课堂按在读学期、交接期及未到期任务选择课堂。"""
         return app.query("course", query, limit, offset, source)
 
     @tool()
     def get_tasks(source: CourseSource = "all", query: str = "", limit: PageLimit = 20,
                   offset: PageOffset = 0) -> dict[str, Any]:
-        """读取作业/测验待办、截止时间和学校提供的提交状态；本地状态与学校状态分开。"""
+        """读取作业与测验。status 是本地标记，school_status 是学校回执，雨课堂 progress 只表示学习进度。
+        due_at_status=last_known 表示上次确认的截止时间，请同时核对 due_at_checked_at 和详情读取状态。
+        """
         return app.query("task", query, limit, offset, source)
 
     @tool()

@@ -1,10 +1,27 @@
 """Fixed Rain Classroom reads; decoding stays outside transport and orchestration."""
 from __future__ import annotations
 
+from urllib.parse import urlencode
+
 from ...network import CampusHTTP
 from ...vault import Vault
-from .parser import Activities, Course, Inventory, parse_activities, parse_announcements, parse_inventory
-from .schema import ACTIVITIES_URL_TEMPLATE, ANNOUNCEMENTS_URL_TEMPLATE, COURSES_URL
+from .parser import (
+    Course,
+    FeedPage,
+    Inventory,
+    classroom_sign,
+    parse_feed_page,
+    parse_inventory,
+    parse_progress,
+)
+from .schema import (
+    ACTIVITIES_PAGE,
+    ANNOUNCEMENT_LIMIT,
+    ANNOUNCEMENTS_PAGE,
+    CLASSROOM_URL,
+    COURSES_URL,
+    SCHEDULE_URL,
+)
 
 
 class YuketangAdapter:
@@ -19,13 +36,15 @@ class YuketangAdapter:
     def __exit__(self, *args):
         return self._manager.__exit__(*args)
 
-    def inventory(self) -> Inventory:
-        return parse_inventory(self._http.json(COURSES_URL))
+    def inventory(self, retain: frozenset[tuple[str, str]] = frozenset()) -> Inventory:
+        return parse_inventory(self._http.json(COURSES_URL), retain=retain)
 
-    def activities(self, course: Course, semester: str | None) -> Activities:
-        payload = self._http.json(ACTIVITIES_URL_TEMPLATE.format(course_id=course.id))
-        return parse_activities(payload, course, semester)
+    def page(self, course: Course, semester: str | None, page: int, *, announcements: bool) -> FeedPage:
+        url = (ANNOUNCEMENTS_PAGE.format(course_id=course.id, offset=page * ANNOUNCEMENT_LIMIT)
+               if announcements else ACTIVITIES_PAGE.format(course_id=course.id, page=page))
+        return parse_feed_page(self._http.json(url), course, semester, announcements=announcements)
 
-    def announcements(self, course: Course) -> list[dict]:
-        payload = self._http.json(ANNOUNCEMENTS_URL_TEMPLATE.format(course_id=course.id))
-        return parse_announcements(payload, course)
+    def progress(self, course_id: str, leaves: set[str]) -> dict[str, dict]:
+        sign = classroom_sign(self._http.json(CLASSROOM_URL.format(course_id=course_id)))
+        query = urlencode({"cid": course_id, "sign": sign, "classroom_id": course_id, "is_h5": "true"})
+        return parse_progress(self._http.json(SCHEDULE_URL + "?" + query), leaves)

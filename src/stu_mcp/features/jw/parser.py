@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import datetime
 
 from bs4 import BeautifulSoup, Tag
 
-from ...parsing import clean, is_login, item_id
+from ...parsing import CST, clean, is_login, item_id
 from ...runtime import AppError
 from .schema import (
     JW_COLUMNS,
@@ -135,6 +136,20 @@ def _number(value: str) -> float | None:
         return None
 
 
+def _exam_window(text: str) -> dict:
+    match = re.fullmatch(r"(20\d\d)[年/-](\d{1,2})[月/-](\d{1,2})日?\s+(\d{1,2}):(\d{2})"
+                         r"\s*(?:-|—|至|~|～)\s*(\d{1,2}):(\d{2})", text)
+    if not match:
+        return {}
+    try:
+        year, month, day, hour, minute, end_hour, end_minute = map(int, match.groups())
+        start = datetime(year, month, day, hour, minute, tzinfo=CST)
+        end = start.replace(hour=end_hour, minute=end_minute)
+    except ValueError:
+        return {}
+    return {"start_at": start.isoformat(), "end_at": end.isoformat()} if end > start else {}
+
+
 def parse_jw(html: str, kind: str, semester: str = "") -> list[dict]:
     rows, columns, width, header = _table(_page(html), kind)
     records, seen = [], set()
@@ -184,6 +199,7 @@ def parse_jw(html: str, kind: str, semester: str = "") -> list[dict]:
         else:
             record.update(id=item_id("jw", kind, semester, record["course_code"], record["exam_time"]),
                           kind=kind, semester=semester)
+            record.update(_exam_window(record["exam_time"]))
         if record["id"] in seen:
             raise _changed("教务记录身份重复，无法区分记录，保留原缓存。")
         seen.add(record["id"])

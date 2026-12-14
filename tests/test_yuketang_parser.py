@@ -85,6 +85,7 @@ def test_inventory_requires_known_envelope_and_list(payload):
 
 @pytest.mark.parametrize("values", [
     {"classroom_id": None}, {"classroom_id": True}, {"classroom_id": 0}, {"classroom_id": []},
+    {"classroom_id": "0"},
     {"classroom_id": {"token": "SYNTHETIC_SECRET"}}, {"classroom_id": "seven"},
     {"classroom_id": " 7 "}, {"classroom_id": "７"},
     {"classroom_id": 7.0}, {"term": True}, {"term": []},
@@ -112,7 +113,7 @@ def test_inventory_validates_old_terms_before_proving_complete_inventory():
 
 @pytest.mark.parametrize("metadata", [
     {"has_more": True}, {"total": 2}, {"pagination": {"total_pages": 2}},
-    {"total": True}, {"total": {}}, {"total": 1.5}, {"pagination": []},
+    {"total": True}, {"total": {}}, {"total": 1.5}, {"pagination": []}, {"total": 0},
     {"pagination": {"total": {"token": "SYNTHETIC_SECRET"}}}, {"has_more": "false"},
 ])
 def test_inventory_uncertain_pagination_does_not_authorize_pruning(metadata):

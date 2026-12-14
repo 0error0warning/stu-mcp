@@ -4,9 +4,10 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from datetime import date, datetime
 
 from ...pagination import complete_list
-from ...parsing import clean, item_id, stamp, text_body
+from ...parsing import CST, clean, item_id, stamp, text_body
 from ...runtime import AppError
 from .schema import (
     ACTIVITY_LIMIT,
@@ -37,6 +38,8 @@ class Inventory:
     courses: list[Course]
     semester: str | None
     complete: bool
+    expected_terms: tuple[str, ...] = ()
+    warning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,7 +113,9 @@ def _page_complete(payload: dict, size: int, capacity: int | None = None) -> boo
         value = payload[key]
         if isinstance(value, bool) or not isinstance(value, (str, int)):
             return False
-        if re.fullmatch(r"[0-9]+", str(value)) is None:
+        if re.fullmatch(r"[0-9]{1,12}", str(value)) is None:
+            return False
+        if key in TOTAL_FIELDS and int(value) != size:
             return False
     pagination = payload.get("pagination")
     if pagination is not None and (not isinstance(pagination, dict)
@@ -119,13 +124,31 @@ def _page_complete(payload: dict, size: int, capacity: int | None = None) -> boo
     return complete_list(payload, size, capacity)
 
 
-def parse_inventory(payload: object) -> Inventory:
+def campus_today() -> date:
+    return datetime.now(CST).date()
+
+
+def term_window(today: date) -> tuple[str, ...]:
+    """Academic year starts in autumn. February and summer can span rosters."""
+    year = today.year if today.month >= 9 else today.year - 1
+    autumn, spring, summer = (f"{year}0{n}" for n in (1, 2, 3))
+    if today.month == 2:
+        return autumn, spring
+    if 3 <= today.month <= 6:
+        return (spring,)
+    if today.month in (7, 8):
+        return spring, summer, f"{year + 1}01"
+    return (autumn,)
+
+
+def parse_inventory(payload: object, *, retain: frozenset[tuple[str, str]] = frozenset(),
+                    for_login: bool = False) -> Inventory:
     envelope, data, rows = _records(payload, COURSE_LIST_FIELD, "课程")
     courses, identities = [], set()
     for row in rows:
-        if row.get("classroom_id") == 0:
-            raise _changed("雨课堂课程缺少可识别的标识。")
         cid = _identity(row.get("classroom_id"), "课程", numeric=True)
+        if not cid.strip("0"):
+            raise _changed("雨课堂课程缺少可识别的标识。")
         if cid in identities:
             raise _changed("雨课堂课程标识重复，无法确认当前课程范围。")
         identities.add(cid)
@@ -140,12 +163,34 @@ def parse_inventory(payload: object) -> Inventory:
         if term is not None and (isinstance(term, bool) or not isinstance(term, (int, str))):
             raise _changed("雨课堂课程学期字段类型发生变化，无法确认当前课程范围。")
         courses.append(Course(cid, title, teacher, term, COURSE_URL_TEMPLATE.format(course_id=cid)))
+    full = _page_complete(data, len(rows)) and _page_complete(envelope, len(rows))
+    native = {str(c.term) for c in courses if re.fullmatch(r"20[0-9]{2}0[123]", str(c.term))}
+    if not for_login and (native or not courses):
+        expected = term_window(campus_today())
+        present = native.intersection(expected)
+        warning = None
+        if not present:
+            warning = "当前学期缺失，预期 " + "/".join(expected)
+            # Historical fallback is readable but can never replace a reliable scope.
+            previous = max((t for t in native if t < min(expected)), default=None)
+            if previous:
+                present.add(previous)
+        selected = [c for c in courses if str(c.term) in present]
+        selected.extend(c for c in courses if str(c.term) in native and str(c.term) < min(expected)
+                        and str(c.term) not in present and (c.id, str(c.term)) in retain)
+        if any(str(c.term) not in native for c in courses):
+            warning = warning or "部分课堂学期无法识别"
+        semester = next(iter(present)) if len(present) == 1 else None
+        return Inventory(selected, semester, full and (not courses or warning is None), expected, warning)
+    # Login proof describes the returned list independently of today's calendar.
+    # Keep the legacy five-digit integer contract separate from six-digit terms.
     terms = [course.term for course in courses if type(course.term) is int]
     latest = max(terms) if terms else None
-    complete = (_page_complete(data, len(rows)) and _page_complete(envelope, len(rows))
-                and len(terms) == len(rows))
+    complete = full and len(terms) == len(rows)
     selected = [course for course in courses if course.term == latest] if terms else courses
-    return Inventory(selected, str(latest) if latest is not None else None, complete)
+    unknown = not for_login and any(not re.fullmatch(r"20[0-9]{2}[123]", str(t)) for t in terms)
+    return Inventory(selected, str(latest) if latest is not None else None, complete and not unknown,
+                     warning="学期编码无法确认" if unknown else None)
 
 
 def parse_activities(payload: object, course: Course, semester: str | None) -> Activities:
@@ -195,7 +240,13 @@ def parse_announcements(payload: object, course: Course) -> list[dict]:
         if identity in identities:
             raise _changed("雨课堂公告标识重复，无法唯一确定课程公告。")
         identities.add(identity)
-        raw_body = _text(row.get("content"), "公告正文")
+        content = row.get("content")
+        if isinstance(content, dict):
+            # Only the text field is content. Never serialize provider metadata.
+            if not isinstance(content.get("text"), str):
+                raise _changed("雨课堂公告正文结构无法识别。")
+            content = content["text"]
+        raw_body = _text(content, "公告正文")
         body = text_body(raw_body, 10000)
         title = _text(row.get("title"), "公告标题") or body
         if not title:
@@ -208,3 +259,91 @@ def parse_announcements(payload: object, course: Course) -> list[dict]:
             "published_at": published if row.get("publish_time") else created,
         })
     return items[:ANNOUNCEMENT_LIMIT]
+
+
+@dataclass(frozen=True)
+class FeedPage:
+    items: list[dict]
+    identities: set[str]
+    total: int | None
+    pages: int | None
+    more: bool | None
+    reliable: bool
+
+
+def _page_metadata(envelope: dict, data: dict) -> tuple[int | None, int | None, bool | None]:
+    """A contradictory outer/inner count cannot be used to prove completeness."""
+    layers = [envelope, data]
+    for parent in (envelope, data):
+        nested = parent.get("pagination")
+        if nested is not None:
+            if not isinstance(nested, dict) or nested.get("pagination") is not None:
+                raise _changed("雨课堂分页结构无法确认。")
+            layers.append(nested)
+
+    def value(keys, boolean=False):
+        values = set()
+        for layer in layers:
+            for key in keys:
+                raw = layer.get(key)
+                if raw is None:
+                    continue
+                if boolean and type(raw) is bool:
+                    values.add(raw)
+                elif not boolean and isinstance(raw, (str, int)) and re.fullmatch(r"[0-9]{1,12}", str(raw)):
+                    values.add(int(raw))
+                else:
+                    raise _changed("雨课堂分页标记无法识别。")
+        if len(values) > 1:
+            raise _changed("雨课堂分页标记相互冲突。")
+        return next(iter(values), None)
+
+    return value(TOTAL_FIELDS), value(PAGE_COUNT_FIELDS), value(MORE_FIELDS, True)
+
+
+def parse_feed_page(payload: object, course: Course, semester: str | None, *, announcements: bool) -> FeedPage:
+    if announcements:
+        items = parse_announcements(payload, course)
+        key = ANNOUNCEMENT_LIST_FIELD
+    else:
+        items = parse_activities(payload, course, semester).items
+        key = ACTIVITY_LIST_FIELD
+    data = payload["data"]
+    rows = data[key]
+    # Retain validated first-page rows even when paging metadata is unusable.
+    identities = {str(row["id"]) for row in rows if row.get("id") is not None}
+    reliable = len(identities) == len(rows) == len(items)
+    if not announcements:
+        reliable &= all(type(row.get("type")) is int and bool(row.get("id")) for row in rows)
+    try:
+        total, pages, more = _page_metadata(payload, data)
+    except AppError:
+        return FeedPage(items, identities, None, None, None, False)
+    return FeedPage(items, identities, total, pages, more, reliable)
+
+
+def classroom_sign(payload: dict) -> str:
+    data = _object(payload.get("data"), "课堂")
+    sign = data.get("course_sign")
+    if not isinstance(sign, str) or not 0 < len(sign) <= 512 or not sign.strip():
+        raise _changed("雨课堂没有返回可用的进度查询信息。")
+    return sign
+
+
+def parse_progress(payload: dict, leaves: set[str]) -> dict[str, dict]:
+    schedules = _object(payload.get("data"), "进度").get("leaf_schedules")
+    if not isinstance(schedules, dict):
+        raise _changed("雨课堂未返回可识别的学习进度。")
+    result = {}
+    for leaf in leaves:
+        entry = schedules.get(leaf)
+        if type(entry) is int and entry == 1:
+            done, total = 1, 1
+        elif isinstance(entry, dict):
+            done, total = entry.get("done"), entry.get("total")
+        else:
+            continue
+        if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
+            result[leaf] = {"done": done, "total": total,
+                            "state": "complete" if done == total else "incomplete"}
+    return result

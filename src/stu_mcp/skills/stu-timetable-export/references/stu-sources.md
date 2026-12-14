@@ -18,7 +18,7 @@
 ## 现有开源工具可做什么
 
 - `get_academic_timetable(semester="…")`：按需读取本人理论课表，不需要先刷新成绩。CLI 对应 `stu-mcp timetable --semester …`；省略学期时读取学校表单实际选中项，不能用它替换用户已指定的学期。返回的 `courses` 与转换器课程结构兼容，按[输入映射](reviewed-input.md#从教务读取结果组装)组装，不能把整段查询结果直接当已核对输入。
-- `get_courses`：MySTU/雨课堂最新可用学期课程库存，不是周次课表。
+- `get_courses` 提供 MySTU 最新学期和雨课堂在读范围内的课程清单。周次安排另查理论课表。
 - `get_schedule`：MySTU过去7天至未来31天的个人日程，不是全学期。
 - OA开启后可按需 `refresh_source(source="oa", limit=...)`、`search_notices(source="oa", query=...)`，用命中的 `item_id` 调用 `get_notice(refresh=true)` / `read_attachment`。CLI对应 `refresh oa`、`query notice --source oa --search ...`、`notice ID --refresh`、`attachment ID --index N`。
 - 通知搜索只搜本地缓存；当前列表刷新有限额，空结果不能证明全学期没有通知。报告真实覆盖范围，不声称存在尚未实现的 OA 全站远程搜索。

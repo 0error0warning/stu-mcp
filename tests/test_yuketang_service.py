@@ -56,7 +56,8 @@ def school(app, session, monkeypatch):
                 response = state["inventory"]
             elif "/logs/learn/" in url:
                 cid = urlparse(url).path.rsplit("/", 1)[-1]
-                assert url == ACTIVITIES_URL_TEMPLATE.format(course_id=cid)
+                page = int(parse_qs(urlparse(url).query)["page"][0])
+                assert url == ACTIVITIES_URL_TEMPLATE.format(course_id=cid).replace("page=0", f"page={page}")
                 response = state["activities"][cid]
             else:
                 cid = parse_qs(urlparse(url).query)["cid"][0]
@@ -166,6 +167,58 @@ def test_inventory_drift_aborts_without_replacing_cached_records(app, school, in
     assert school["contexts"] == ["open", "close", "open", "close"]
 
 
+@pytest.mark.parametrize("roster", ["early", "future_only", "empty", "old_only", "mixed", "old_reused"])
+def test_advertised_or_missing_term_never_retires_current_tasks(app, school, monkeypatch, roster):
+    from datetime import date
+
+    from stu_mcp.features.yuketang import parser
+
+    monkeypatch.setattr(parser, "campus_today", lambda: date(2026, 12, 14))
+    school["inventory"]["data"]["list"] = [course(1, 202601)]
+    app.refresh("yuketang")
+    task_id, = cached(app, "task")
+    app.store.set_task_status(task_id, "ignored")
+    school["inventory"]["data"]["list"] = {
+        "early": [course(2, 202602), course(1, 202601)],
+        "mixed": [course(2, 202602), course(1, "202601")],
+        "future_only": [course(2, 202602)],
+        "old_reused": [course(1, 202502)],
+        "old_only": [course(3, 202502)], "empty": [],
+    }[roster]
+    school["activities"]["2"] = AppError("network_error", "未来课程不应请求", "yuketang")
+    school["activities"]["3"] = {"data": {"activities": []}}
+    school["announcements"].update({"2": {"data": {"data": []}}, "3": {"data": {"data": []}}})
+    school["requests"].clear()
+    result = app.refresh("yuketang")
+    assert not any("/logs/learn/2?" in path for path in school["requests"])
+    assert app.store.get(task_id)["semester"] == "202601"
+    assert app.query("task", source="yuketang")["items"][0]["status"] == "ignored"
+    if roster in ("old_only", "empty", "future_only", "old_reused"):
+        assert result["coverage"]["term_warning"] and not result["coverage"]["course_snapshot_complete"]
+    else:
+        assert result["coverage"]["semester"] == "202601"
+
+
+def test_handover_keeps_per_course_semesters_and_outstanding_older_class(app, school, monkeypatch):
+    from datetime import date
+
+    from stu_mcp.features.yuketang import parser
+
+    monkeypatch.setattr(parser, "campus_today", lambda: date(2026, 12, 14))
+    school["inventory"]["data"]["list"] = [course(1, 202601)]
+    school["activities"]["1"]["data"]["activities"][0]["content"] = {"score_d": 2019686400}
+    app.refresh("yuketang")
+    school["inventory"]["data"]["list"].append(course(2, "202602"))
+    school["activities"]["2"] = {"data": {"activities": [activity(11)]}}
+    school["announcements"]["2"] = {"data": {"data": []}}
+    for month in (2, 3):
+        monkeypatch.setattr(parser, "campus_today", lambda month=month: date(2027, month, 1))
+        result = app.refresh("yuketang")
+        assert result["coverage"]["selected_courses"] == 2
+        assert {t["semester"] for t in app.query("task", source="yuketang")["items"]} == {"202601", "202602"}
+
+
+
 @pytest.mark.parametrize("metadata", [
     {"has_more": True}, {"has_more": "false"}, {"total": 10},
     {"pagination": {"total_pages": 2}}, {"pagination": []},
@@ -189,7 +242,8 @@ def test_limited_courses_and_full_activity_page_do_not_clear_unread_tasks(app, s
     school["requests"].clear()
     school["activities"]["1"] = {"data": {"activities": [activity(i) for i in range(100, 150)]}}
     result = app.refresh("yuketang", limit=1)
-    assert len(school["requests"]) == 3
+    assert len(school["requests"]) == 4
+    assert result["coverage"]["feeds"]["1"]["activities"]["reason"] == "repeated_id"
     assert result["coverage"]["selected_courses"] == 2
     assert result["coverage"]["course_snapshot_complete"] is False
     assert {item_id("yuketang", "task", "1", 10), item_id("yuketang", "task", "2", 12)} <= cached(app, "task")

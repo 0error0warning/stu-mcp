@@ -348,7 +348,9 @@ class CampusHTTP:
             raise AppError("schema_changed", "来源数据结构发生变化。", self.source)
         if self.source == "yuketang":
             codes = [payload.get(k) for k in ("errcode", "code")]
-            if any(code in (401000, "401000") for code in codes):
+            rejected = any(payload.get(key) in ("NOT_LOGGED_IN", "UNAUTHENTICATED")
+                           for key in ("msg", "message", "error", "code", "errcode"))
+            if any(code in (401000, "401000") for code in codes) or (rejected and not payload.get("data")):
                 raise AppError("login_expired" if self.authenticated else "needs_login",
                                "雨课堂已拒绝登录会话；请在 MCP 宿主终端运行 stu-mcp login yuketang。", self.source)
             # v2 uses errcode, classroom v3 uses code, and LMS uses success.

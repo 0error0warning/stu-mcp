@@ -84,6 +84,55 @@ def test_realistic_multiple_teachers_weeks_locations_and_unarranged():
     assert course["meetings"][1]["location"] == "合成楼 教室二"
 
 
+def crossing_theory(*, repeat=True):
+    soup = BeautifulSoup(theory(cells={1: block(timing="1-4(周)[06-07-08-09节]")}), "html.parser")
+    row = soup.select("#timetable tr")[1]
+    row.th.string = "第三大节 (06,07,08小节)"
+    second = deepcopy(row)
+    second.th.string = "第四大节 (09,10小节)"
+    if not repeat:
+        for container in second.select(".kbcontent"):
+            container.clear()
+    row.insert_after(second)
+    return soup
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_cross_big_period_arrangement_keeps_full_duration_and_deduplicates_exact_row_copies(repeat):
+    soup = crossing_theory(repeat=repeat)
+    result = parse_timetable(str(soup), TERM)
+    assert result["coverage"]["complete"] and result["coverage"]["meeting_count"] == 1
+    assert result["coverage"]["grid_arrangements"] == (2 if repeat else 1)
+    meeting = result["courses"][0]["meetings"][0]
+    assert meeting["periods"] == [6, 7, 8, 9] and meeting["weeks"] == [1, 2, 3, 4]
+    rows = soup.select("#timetable tr")
+    rows[1].insert_before(rows[2].extract())
+    assert parse_timetable(str(soup), TERM) == result
+
+
+@pytest.mark.parametrize("change", ["unrelated_row", "outside_grid", "conflicting_room", "same_row_copy",
+                                   "overlapping_grid", "broken_later_row"])
+def test_cross_big_period_support_does_not_accept_wrong_placement_or_conflicting_copies(change):
+    soup = crossing_theory()
+    rows = soup.select("#timetable tr")
+    if change == "unrelated_row":
+        rows[1].th.string = "第一大节 (01,02,03小节)"
+    elif change == "outside_grid":
+        rows[2].th.string = "第四大节 (10,11小节)"
+    elif change == "conflicting_room":
+        rows[2].select_one('font[title="教室"]').string = "另一个教室"
+    elif change == "same_row_copy":
+        container = rows[1].select_one(".kbcontent")
+        container.append(BeautifulSoup(block(timing="1-4(周)[06-07-08-09节]"), "html.parser"))
+    elif change == "overlapping_grid":
+        rows[2].th.string = "第四大节 (08,09,10小节)"
+    else:
+        rows[2].td["colspan"] = "2"
+    with pytest.raises(AppError) as error:
+        parse_timetable(str(soup), TERM)
+    assert error.value.code == "schema_changed"
+
+
 @pytest.mark.parametrize("raw,weeks,periods", [
     ("3-18(周)[03-04-05节]", list(range(3, 19)), [[3, 4, 5]]),
     ("3,5,7,9(周)[08-09节]", [3, 5, 7, 9], [[8, 9]]),

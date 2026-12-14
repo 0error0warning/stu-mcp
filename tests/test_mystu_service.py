@@ -63,6 +63,21 @@ def task_items(result):
     return [item for item in result.items if item["kind"] == "task"]
 
 
+def test_cross_term_course_id_reads_only_current_activities_and_preserves_resource_and_schedule(synthetic_school):
+    state, vault, factory = synthetic_school
+    state["courses"].insert(0, {**COURSE, "attendanceYear": 2025, "name": "合成旧课程",
+                              "url": "https://my.stu.edu.cn/course/view.php?id=99"})
+    state["activities"]["1"].append({"activityTitle": "合成参考资料", "activityCategory": "resource",
+                                      "activityUrl": "https://my.stu.edu.cn/mod/resource/view.php?id=12"})
+    result = mystu(vault, 10, http_factory=factory)
+    assert result.status == "ok" and result.sync.complete
+    assert result.coverage["semester"] == "2026-1" and result.coverage["selected_courses"] == 1
+    assert {item["kind"] for item in result.items} == {"course", "task", "resource"}
+    assert len(task_items(result)) == 1 and task_items(result)[0]["detail_status"] == "read"
+    assert not any("moodleCourseId=99" in url for _, url in state["requests"])
+    assert any("/userschedule/query" in url for _, url in state["requests"])
+
+
 def test_tool_records_keep_ids_fields_and_read_without_deadline_distinction(synthetic_school):
     state, vault, factory = synthetic_school
     result = mystu(vault, 10, http_factory=factory)
@@ -70,6 +85,7 @@ def test_tool_records_keep_ids_fields_and_read_without_deadline_distinction(synt
     assert result.private and result.status == "ok"
     assert task == {"id": item_id("mystu", "task", "1", ASSIGNMENT), "kind": "task",
                     "detail_status": "read", "due_at_status": "not_found_in_detail", "title": "合成作业",
+                    "moodle_type": "assign",
                     "course": "合成课程", "course_id": "1", "semester": "2026-1", "year": 2026, "term": 1,
                     "url": ASSIGNMENT, "category": "assignment", "due_at": None, "school_status": None,
                     "status": "todo", "body": "合成作业说明"}
@@ -179,3 +195,29 @@ def test_boolean_term_change_preserves_previous_cached_course_and_tasks(app, ses
     assert error.value.code == "schema_changed"
     assert {item["id"] for item in app.query("task", source="mystu")["items"]} == cached
     assert app.query("course", source="mystu")["items"][0]["semester"] == "2026-1"
+
+
+def test_detail_loss_keeps_only_same_occurrence_last_known_date(app, session, monkeypatch, synthetic_school):
+    from stu_mcp import collectors
+
+    state, vault, factory = synthetic_school
+    app.vault.save("mystu", session)
+    monkeypatch.setattr(collectors, "mystu", lambda _v, limit: mystu(vault, limit, http_factory=factory))
+
+    def refresh(html):
+        state["detail"][ASSIGNMENT] = html
+        app.refresh("mystu")
+        return app.query("task", source="mystu")["items"][0]
+
+    first = refresh("<dl><dt>截止时间</dt><dd>2026年12月21日 23:59</dd><dt>提交状态</dt><dd>未提交</dd></dl>")
+    app.store.set_task_status(first["id"], "done")
+    for _ in range(2):
+        stale = refresh(AppError("request_timeout", "合成超时", "mystu"))
+        assert stale["due_at_status"] == "last_known" and stale["due_at"] == first["due_at"]
+        assert stale["due_at_checked_at"] == first["collected_at"] and stale["status"] == "done"
+        assert stale["school_status"] is None and stale["last_known_school_status"] == "未提交"
+    assert refresh('<div id="intro">说明</div>')["due_at_status"] == "last_known"
+    assert refresh("<dl><dt>截止时间</dt><dd>无截止时间</dd></dl>")["due_at"] is None
+    refresh("<dl><dt>截止时间</dt><dd>2027-01-23 20:30</dd></dl>")
+    state["courses"][0]["attendanceYear"] = 2027
+    assert refresh('<div id="intro">说明</div>')["due_at"] is None

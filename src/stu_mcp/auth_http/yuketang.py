@@ -68,7 +68,7 @@ def validate_student_courses(payload: object) -> dict:
     if not isinstance(payload, dict):
         raise _schema()
     _markers(payload)
-    inventory = parse_inventory(payload)
+    inventory = parse_inventory(payload, for_login=True)
     return {
         "authenticated": True,
         "endpoint": "student_courses",

@@ -81,6 +81,21 @@ def test_cached_https_origin_links_are_read_anonymously(app, monkeypatch):
     assert calls == [HOST + "/login/Login.jsp?logintype=1", HOST + attachment, HOST + path]
 
 
+@pytest.mark.parametrize("body", ["温馨提示 无需安装客户端和插件 账号被禁用如何处理 口令错误", "统一身份认证 忘记密码"])
+def test_http200_interstitial_must_not_replace_cached_article(app, monkeypatch, body):
+    record = {"id": "demo", "kind": "notice", "title": "合成公告",
+              "body": "原有正文", "url": HOST + CURRENT + "?docid=123"}
+    app.store.save_batch("oa", [record])
+    before = app.store.get("demo")
+    mock = httpx.MockTransport(lambda _: httpx.Response(200, text=f"<main>{body}</main>"))
+    monkeypatch.setattr(collectors, "CampusHTTP", lambda source: CampusHTTP(source, transport=mock))
+    with pytest.raises(AppError) as exc:
+        app.notice("demo", refresh=True)
+    assert exc.value.code == "needs_login" and app.store.get("demo") == before
+    tip = "统一身份认证服务升级，忘记密码请咨询服务台。"
+    assert parse_oa_article(f'<span id="spanContent">{tip}</span>', HOST)["body"] == tip
+
+
 def test_cached_private_oa_origin_links_keep_the_webvpn_route(app):
     path = CURRENT + "?docid=123"
     record = {"id": item_id("oa", "notice", "123"), "kind": "notice", "title": "合成公告",

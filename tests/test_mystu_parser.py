@@ -54,6 +54,29 @@ def test_duplicate_course_id_is_ambiguous_even_if_records_differ():
         parse_inventory({"items": [COURSE, {**COURSE, "name": "另一合成课程"}]})
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("old_term", [(2025, 2), (2026, 1)])
+def test_course_ids_may_recur_in_distinct_known_terms_without_selecting_old_courses(reverse, old_term):
+    current = {**COURSE, "attendanceSemester": 2}
+    old = {**COURSE, "attendanceYear": old_term[0], "attendanceSemester": old_term[1],
+           "name": "合成旧学期课程", "url": "https://my.stu.edu.cn/course/view.php?id=99"}
+    rows = [old, current][::(-1 if reverse else 1)]
+    result = parse_inventory({"items": rows, "total": 2})
+    assert result.semester == "2026-2" and result.complete
+    assert len(result.courses) == 1
+    assert result.courses[0].title == COURSE["name"] and result.courses[0].url == COURSE["url"]
+
+
+@pytest.mark.parametrize("change", [{"attendanceYear": None}, {"attendanceYear": "2025"},
+                                    {"attendanceSemester": None}, {"attendanceSemester": []}])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_reused_course_id_with_unknown_term_is_still_ambiguous(change, reverse):
+    rows = [COURSE, {**COURSE, **change}][::(-1 if reverse else 1)]
+    with pytest.raises(AppError) as error:
+        parse_inventory({"items": rows})
+    assert error.value.code == "schema_changed"
+
+
 def test_latest_term_unknown_terms_and_confirmed_empty_keep_coverage_semantics():
     old = {**COURSE, "id": "old", "attendanceYear": 2025}
     assert current_courses([old, COURSE]) == [COURSE]

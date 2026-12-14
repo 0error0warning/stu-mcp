@@ -58,9 +58,9 @@ class MystuAdapter:
         query = {"moodleCourseId": moodle_id, **ACTIVITY_QUERY_DEFAULTS}
         return parse_activities(self._http.json(ACTIVITIES_URL + "?" + urlencode(query)))
 
-    def assignment(self, url: str) -> dict:
+    def assignment(self, url: str, moodle_type: str | None = None) -> dict:
         self.check_url(url)
-        return parse_assignment(self._http.text(url))
+        return parse_assignment(self._http.text(url), moodle_type)
 
     def schedule(self) -> tuple[list[dict], bool]:
         start, end = datetime.now(CST) - timedelta(days=7), datetime.now(CST) + timedelta(days=31)

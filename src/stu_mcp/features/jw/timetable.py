@@ -251,7 +251,8 @@ def parse_timetable(html: str, semester: str) -> dict:
     weekdays = {"星期" + word: number for number, word in enumerate("一二三四五六日", 1)}
     if len(headings) != 8 or set(headings[1:]) != set(weekdays):
         raise changed("星期表头缺失或有歧义。")
-    seen, matched_details, grid_periods, blocks = set(), set(), set(), 0
+    seen, matched_details, grid_periods, blocks = {}, set(), set(), 0
+    grid_rows = []
     for row in rows[1:]:
         cells = _cells(row)
         if cells and re.fullmatch(r"备注[:：]?", _text(cells[0])) and not row.select(".kbcontent"):
@@ -268,6 +269,8 @@ def parse_timetable(html: str, semester: str) -> dict:
                 or any(not 1 <= p <= 30 for p in row_periods) or grid_periods & row_periods):
             raise changed("节次网格重复或超出范围。")
         grid_periods.update(row_periods)
+        grid_rows.append((cells, row_periods))
+    for row_index, (cells, row_periods) in enumerate(grid_rows):
         for heading, cell in zip(headings[1:], cells[1:], strict=True):
             nodes = cell.select(".kbcontent")
             if not nodes:
@@ -283,7 +286,8 @@ def parse_timetable(html: str, semester: str) -> dict:
                     matched_details.add(key)
                     cid = index[key]
                     weeks, runs = meeting_time(block["周次(节次)"])
-                    if not set(sum(runs, [])).issubset(row_periods):
+                    periods_in_block = {period for run in runs for period in run}
+                    if not periods_in_block.issubset(grid_periods) or not periods_in_block & row_periods:
                         raise changed("授课节次与网格对应不一致。")
                     building, room = block.get("教学楼", ""), block["教室"]
                     location = room if not building or room.startswith(building) else clean(building + " " + room)
@@ -292,13 +296,21 @@ def parse_timetable(html: str, semester: str) -> dict:
                         # Week sets distinguish split arrangements in the same slot. Teacher/
                         # room edits retain identity; a change to recurrence defines a new one.
                         mid = item_id("jw", "meeting", cid, block["通知单编号"], weekdays[heading], periods, weeks)
-                        if mid in seen:
-                            raise changed("授课安排重复，无法确认是否为重复展示。")
-                        seen.add(mid)
-                        courses[cid]["meetings"].append({"id": mid, "weekday": weekdays[heading], "weeks": weeks,
+                        meeting = {"id": mid, "weekday": weekdays[heading], "weeks": weeks,
                             "periods": periods, "teacher": block["教师"], "location": location,
                             "building": building, "room": room, "raw_time": block["周次(节次)"],
-                            "notes": block.get("备注", ""), "online_info": block.get("online_info", "")})
+                            "notes": block.get("备注", ""), "online_info": block.get("online_info", "")}
+                        if mid in seen:
+                            previous, rendered_rows = seen[mid]
+                            # A crossing class can be printed in both big-period
+                            # rows. Only an exact copy in a different intersecting
+                            # row is redundant; conflicting data must still fail.
+                            if previous != meeting or row_index in rendered_rows:
+                                raise changed("授课安排重复或互相冲突，无法确认是否为重复展示。")
+                            rendered_rows.add(row_index)
+                            continue
+                        seen[mid] = (meeting, {row_index})
+                        courses[cid]["meetings"].append(meeting)
                     blocks += 1
     if not grid_periods:
         raise changed("缺少节次网格，不能认定为空课表。")

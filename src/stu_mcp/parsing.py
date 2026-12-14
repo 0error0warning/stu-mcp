@@ -33,7 +33,13 @@ def stamp(value: object) -> str | None:
 def parse_date(value: str | None) -> str | None:
     if not value:
         return None
-    match = re.search(r"(20\d{2})[年/-](\d{1,2})[月/-](\d{1,2})日?.*?(\d{1,2}):(\d{2})", value)
+    day = re.fullmatch(r"(20\d{2})[年/.-](\d{1,2})[月/.-](\d{1,2})日?", value)
+    if day:
+        try:
+            return datetime(*map(int, day.groups())).date().isoformat()
+        except ValueError:
+            return None
+    match = re.search(r"(20\d{2})[年/.-](\d{1,2})[月/.-](\d{1,2})日?.*?(\d{1,2}):(\d{2})", value)
     if match:
         try:
             return datetime(*map(int, match.groups()), tzinfo=CST).isoformat()
@@ -45,7 +51,7 @@ def parse_date(value: str | None) -> str | None:
             return datetime.strptime(clean(value), fmt).replace(tzinfo=CST).isoformat()
         except ValueError:
             pass
-    return clean(value)
+    return None
 
 
 def is_login(html: str) -> bool:

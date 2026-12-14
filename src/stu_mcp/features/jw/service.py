@@ -10,6 +10,7 @@ from ...runtime import AppError, key_lock
 from ...vault import Vault
 from .adapter import JwAdapter
 from .schema import JW_GRADE_ROW_LIMIT, JW_TERM_PATTERN, JW_TIMETABLE_URL
+from .semesters import semester_matches
 
 
 def jw(vault: Vault, limit: int, semester: str, *, http_factory=CampusHTTP) -> Collection:
@@ -22,7 +23,7 @@ def jw(vault: Vault, limit: int, semester: str, *, http_factory=CampusHTTP) -> C
         grades = adapter.grades(semester)
         result.coverage["grade_rows_read"] = len(grades)
         result.items.extend(grade for grade in grades[:JW_GRADE_ROW_LIMIT]
-                            if not semester or grade["semester"] == semester)
+                            if not semester or semester_matches(grade["semester"], semester))
         try:
             term = semester or adapter.exam_semester()
             result.coverage["exam_semester"] = term

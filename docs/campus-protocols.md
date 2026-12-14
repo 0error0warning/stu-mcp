@@ -64,9 +64,10 @@ flowchart TD
 | MySTU | GET `/v3/services/api/courseactivity/query?moodleCourseId={id}&category=undefined&lang=zh-CN` | 课程活动清单；含作业链接不表示已取得详情 |
 | MySTU | GET `/v3/services/api/userschedule/query?startTime={ms}&endTime={ms}&category=all` | 过去 7 天至未来 31 天日程；失败不拖累课程结果 |
 | ELC | GET 清单中已有的 `/courses/elc/course/view.php`、`/mod/assign/view.php`、`/mod/quiz/view.php` | 读取课程或活动页面；时间/提交状态按页面字段解析，不开始测验或提交表单 |
-| 雨课堂 | GET `/v2/api/web/courses/list?identity=2` | `errcode` + `data.list`；最新可用 `term`，不将原生学期编号转换为 MySTU 格式 |
-| 雨课堂 | GET `/v2/api/web/logs/learn/{classroom_id}?actype=-1&page=0&offset=50&sort=-1` | `data.activities/has_more`；最多 50 条，列表不完整不清理未读缓存 |
-| 雨课堂 | GET `/v/discussion/v2/announcements/?cid={classroom_id}&limit=20&offset=0&type=9` | 课程公告，独立于活动读取处理错误 |
+| 雨课堂 | GET `/v2/api/web/courses/list?identity=2` | 按原生学期选择在读课程，保留仍有未到期任务的课堂，缺失时报告范围 |
+| 雨课堂 | GET `/v2/api/web/logs/learn/{classroom_id}?actype=-1&page={n}&offset=50&sort=-1` | 从第 0 页开始，每页 50 条，最多 5 页 |
+| 雨课堂 | GET `/v/discussion/v2/announcements/?cid={classroom_id}&limit=20&offset={offset}&type=9` | 偏移每次增加 20，最多 5 页，独立于活动读取 |
+| 雨课堂进度 | GET `/v2/api/web/classrooms/{classroom_id}?role=5` 和 `/mooc-api/v1/lms/learn/course/schedule` | 仅查询当前课堂已读任务的学习进度，按 `leaf_id` 关联，见[查询范围](yuketang.md) |
 | 雨课堂 | GET `/api/v3/classroom/on-lesson-upcoming-exam` | 课堂/考试入口的只读探测；本次两个列表均为空，不进入任何考试 |
 | 雨课堂 LMS | GET `/mooc-api/v1/lms/learn/leaf_info/{classroom_id}/{leaf_id}/?classroom_id={classroom_id}` | 关联作业 `content_info.leaf_type_id` 与 `sku_id`；普通个人作业 `leaf_type=6`，检查锁定、删除、分组/开放类型 |
 | 雨课堂 LMS | GET `/mooc-api/v1/lms/exercise/get_exercise_list/{exercise_id}/{sku_id}/?classroom_id={classroom_id}` | `success` + `data.problems`；返回 exercise ID 必须匹配，题目及字体须来自同一响应 |

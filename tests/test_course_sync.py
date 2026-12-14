@@ -308,6 +308,10 @@ def test_yuketang_announcements_and_feed_fail_independently(app, session, monkey
             seen.append(url)
             if "/courses/list" in url:
                 return {"data": {"list": [{"classroom_id": 1, "term": 20261, "name": "合成课"}]}}
+            if "/classrooms/" in url:
+                return {"data": {"course_sign": "synthetic"}}
+            if "/course/schedule?" in url:
+                return {"data": {"leaf_schedules": {"20": 1}}}
             stage = "feed" if "/logs/learn/" in url else "announcements"
             if stage == failure:
                 raise AppError("access_denied", "合成权限不足", "yuketang", http_status=403)
@@ -317,7 +321,7 @@ def test_yuketang_announcements_and_feed_fail_independently(app, session, monkey
             return {"data": {"data": [{"id": 30, "title": "合成公告", "content": "合成正文"}]}}
     monkeypatch.setattr(collectors, "CampusHTTP", FakeHTTP)
     result = app.refresh("yuketang")
-    assert len(seen) == 3 and len(result["errors"]) == 1
+    assert len(seen) == (3 if failure == "feed" else 5) and len(result["errors"]) == 1
     assert result["errors"][0]["course_id"] == "1"
     assert result["errors"][0]["stage"] == ("course_activities" if failure == "feed" else "course_announcements")
     kind = "notice" if failure == "feed" else "task"

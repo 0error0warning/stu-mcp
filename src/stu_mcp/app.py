@@ -15,6 +15,7 @@ from .charging import ChargingService
 from .clients import detected_clients
 from .connectivity import CAPABILITY as NETWORK_CAPABILITY
 from .credentials import backend_name
+from .features.jw.semesters import semester_matches
 from .features.notices.parser import validate_attachment_page
 from .features.notices.presentation import (
     BODY_PAGE_CHARS,
@@ -27,6 +28,7 @@ from .features.notices.presentation import (
 from .features.notices.schema import is_oa_webvpn_url
 from .features.repair import CAPABILITY as REPAIR_CAPABILITY
 from .features.takeout import TakeoutService
+from .features.yuketang import parser as yuketang_parser
 from .huyou import (
     DEFAULT_CIRCLE,
     HuyouClient,
@@ -45,6 +47,7 @@ from .runtime import AppError, Runtime, key_lock
 from .services import service_results
 from .sources import SOURCES
 from .store import Store
+from .sync import CourseSync
 from .vault import Vault
 from .webvpn import WebVPNConfig, protected_access
 
@@ -120,7 +123,15 @@ class App:
             elif source == "mystu":
                 result = collectors.mystu(self.vault, limit)
             else:
-                result = collectors.yuketang(self.vault, limit)
+                prior = self.store.list(sources=("yuketang",), kind="task", _all_items=True)
+                today = yuketang_parser.campus_today().isoformat()
+                retain = frozenset((task["course_id"], task["semester"]) for task in prior["items"]
+                                   if task.get("course_id") and task.get("semester")
+                                   and task.get("status") == "todo" and (task.get("due_at") or "")[:10] >= today)
+                result = collectors.yuketang(self.vault, limit, retain=retain)
+                if prior["scan_capped"] or prior["unavailable"]:
+                    result.sync = CourseSync()
+                    result.coverage.update(course_snapshot_complete=False, cache_scope_incomplete=True)
             unique = {item["id"]: item for item in result.items}
             with key_lock(self.runtime.home, service) if service else nullcontext():
                 expected = result.session_version if result.session_version is not None else initial_session
@@ -402,13 +413,22 @@ class App:
         if not items:
             self.query("grade", source="jw")  # Report missing login / inaccessible encryption honestly.
         if semester:
-            items = [i for i in items if i.get("semester") == semester]
+            items = [i for i in items if semester_matches(i.get("semester"), semester)]
+        def credit_of(item):
+            try:
+                credit = float(item["credits"])
+                return credit if math.isfinite(credit) and credit > 0 else 0
+            except (ValueError, TypeError, KeyError):
+                return 0
+
+        missing_credits = sum(not credit_of(item) for item in items)
+
         def weighted(field: str):
             eligible = []
             for item in items:
                 try:
-                    score, credit = float(item[field]), float(item["credits"])
-                    if credit > 0 and math.isfinite(score) and math.isfinite(credit):
+                    score, credit = float(item[field]), credit_of(item)
+                    if credit and math.isfinite(score):
                         eligible.append((score, credit))
                 except (ValueError, TypeError, KeyError):
                     pass
@@ -416,7 +436,9 @@ class App:
             return {"value": round(sum(s * c for s, c in eligible) / credits, 4) if credits else None,
                     "included_count": len(eligible), "included_credits": credits}
         return {"ok": True, "cached": True, "semester": semester or "all", "course_count": len(items),
-                "status": "partial" if page["scan_capped"] or page["unverified_count"] else "ok", "source": "jw",
+                "status": "partial" if page["scan_capped"] or page["unverified_count"] or missing_credits else "ok",
+                "source": "jw", "missing_credit_count": missing_credits,
+                "warnings": [f"{missing_credits} 条成绩缺少有效正学分，未纳入加权统计。"] if missing_credits else [],
                 "weighted_score": weighted("score"), "weighted_gpa": weighted("gpa"),
                 "method": "按缓存中每条成绩的学分加权；非数值成绩排除，重修/补考逐条计入。不是学校官方绩点认定。",
                 "freshness": self.store.freshness(), "scan_capped": page["scan_capped"],

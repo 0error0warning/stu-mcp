@@ -19,6 +19,28 @@ def now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _keep_last_mystu_detail(item: dict, old: dict) -> None:
+    """Only reuse observations from the same course occurrence and activity URL."""
+    if not item.get("url") or not item.get("semester") or any(
+        item.get(key) != old.get(key) for key in ("url", "course_id", "semester")
+    ):
+        return
+    if not item.get("due_at") and item.get("due_at_status") != "removed" and old.get("due_at"):
+        try:
+            datetime.fromisoformat(old["due_at"])
+        except (ValueError, TypeError):
+            return  # Older builds stored unparsed text in the date field.
+        item.update(due_at=old["due_at"], due_at_status="last_known",
+                    due_at_source=old.get("due_at_source", "previous"),
+                    due_at_checked_at=old.get("due_at_checked_at") or old["collected_at"],
+                    due_at_refresh_status=item.get("due_at_status"))
+    if item.get("detail_status") != "read":
+        previous = old.get("school_status") or old.get("last_known_school_status")
+        if previous:
+            item.update(last_known_school_status=previous,
+                        school_status_checked_at=old.get("school_status_checked_at") or old["collected_at"])
+
+
 def _normalize_oa_links(item: dict, private: bool) -> None:
     if item.get("source") == "oa" and item.get("kind") == "notice":
         if item.get("url"):
@@ -77,8 +99,39 @@ class Store:
         with self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             rows = []
+            previous_tasks = {}
+            if sync is not None:
+                incoming_ids = {item["id"] for item in records}
+                retired = []
+                previous_terms = {}
+                for row in c.execute("SELECT * FROM records WHERE source=? AND kind IN ('course','task','resource')",
+                                     (source,)):
+                    old = self.vault.unprotect(bytes(row["payload"]), cipher=cipher)
+                    if sync.obsolete(old, incoming_ids):
+                        retired.append((source, row["kind"], row["id"]))
+                    elif row["id"] in incoming_ids:
+                        if source == "mystu" and row["kind"] == "task":
+                            previous_tasks[row["id"]] = old
+                        if source == "yuketang" and sync.course_ids is None and old.get("semester"):
+                            previous_terms[row["id"]] = old["semester"]
+                # A previous-term fallback can reuse the same classroom and item IDs.
+                # An incomplete roster must not overwrite a different occurrence.
+                if previous_terms:
+                    records = [r for r in records if r["id"] not in previous_terms
+                               or r.get("semester") == previous_terms[r["id"]]]
+                c.executemany("DELETE FROM records WHERE source=? AND kind=? AND id=?", retired)
+                c.executemany("DELETE FROM task_overrides WHERE id=?", [(r[2],) for r in retired])
+                if sync.course_ids is not None:
+                    scope = {**sync.scope(), "collected_at": timestamp}
+                    c.execute("INSERT OR REPLACE INTO course_scopes VALUES (?,?)",
+                              (source, self.vault.protect(scope, cipher=cipher)))
             for item in records:
                 data = {**item, "source": source, "collected_at": timestamp}
+                if source == "mystu" and item["kind"] == "task" and sync is not None:
+                    if data.get("due_at"):
+                        data["due_at_checked_at"] = timestamp
+                    if item["id"] in previous_tasks:
+                        _keep_last_mystu_detail(data, previous_tasks[item["id"]])
                 if item["kind"] == "notice":
                     if "body" in item or "attachments" in item:
                         data["detail_collected_at"] = timestamp
@@ -96,21 +149,6 @@ class Store:
                                     data["detail_collected_at"] = old.get("detail_collected_at", old["collected_at"])
                 payload = self.vault.protect(data, cipher=cipher) if private else json.dumps(data, ensure_ascii=False).encode()
                 rows.append((source, item["kind"], item["id"], payload, int(private), timestamp))
-            if sync is not None:
-                incoming_ids = {item["id"] for item in records}
-                old = c.execute("SELECT * FROM records WHERE source=? AND kind IN ('course','task','resource')",
-                                (source,)).fetchall()
-                retired = []
-                for row in old:
-                    item = self.vault.unprotect(bytes(row["payload"]), cipher=cipher)
-                    if sync.obsolete(item, incoming_ids):
-                        retired.append((source, row["kind"], row["id"]))
-                c.executemany("DELETE FROM records WHERE source=? AND kind=? AND id=?", retired)
-                c.executemany("DELETE FROM task_overrides WHERE id=?", [(r[2],) for r in retired])
-                if sync.course_ids is not None:
-                    scope = {**sync.scope(), "collected_at": timestamp}
-                    c.execute("INSERT OR REPLACE INTO course_scopes VALUES (?,?)",
-                              (source, self.vault.protect(scope, cipher=cipher)))
             c.executemany("INSERT OR REPLACE INTO records VALUES (?,?,?,?,?,?)", rows)
         return len(rows)
 

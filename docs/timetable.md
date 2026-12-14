@@ -67,7 +67,7 @@ python path/to/stu-timetable-export/scripts/build_timetable.py --input reviewed.
 | 现有能力 | 实际范围 | 不能据此证明 |
 | --- | --- | --- |
 | `get_academic_timetable`（当前源码） | 本人指定学期的理论课表，全周次，含未排课及读取范围 | 实验课、最新校历、节次实际时刻及专项调课已核对 |
-| `get_courses` | MySTU/雨课堂最新可用学期课程库存，含身份、名称、教师和来源原生学期 | 周次、星期、节次、日期和完整学期安排 |
+| `get_courses` | MySTU 最新学期与雨课堂在读范围的课程，含身份、名称、教师和来源原生学期 | 周次、星期、节次、日期和完整学期安排 |
 | `get_schedule` | MySTU 个人日程，刷新过去7天至未来31天，含起止时间和地点 | 全学期、调课已覆盖、日程与课程一一对应 |
 | `get_exams` | 教务考试安排，时间保留学校原文 | 日常授课和可导出的精确事件时间 |
 

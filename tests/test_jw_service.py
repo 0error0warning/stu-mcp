@@ -160,6 +160,48 @@ def test_school_term_is_used_without_guessing_and_reports_form_transport(app, sc
     assert result.coverage["transport"] == "school_legacy_http"
 
 
+@pytest.mark.parametrize("semester,count", [("2026-2027-1", 2), ("2025-2026-2", 1),
+                                           ("2025-2026-1", 0), ("2025-2026-3", 0)])
+def test_chinese_grade_semester_names_match_codes_without_accepting_other_terms(app, school, semester, count):
+    from stu_mcp.features.jw.parser import parse_jw
+
+    state, factory = school
+    state["grades"] = state["grades"].replace("2026-2027-1", "2026年秋季学期").replace(
+        "2025-2026-2", "2026年春季学期")
+    original = parse_jw(state["grades"], "grade")
+    result = jw(app.vault, 20, semester, http_factory=factory)
+    grades = [item for item in result.items if item["kind"] == "grade"]
+    assert len(grades) == count
+    assert all(item in original for item in grades)  # Keep source labels and stable record IDs.
+    assert result.coverage["grade_rows_read"] == 3
+
+
+def test_cached_academic_summary_matches_chinese_terms_without_counting_other_terms(app, school):
+    from stu_mcp.features.jw.parser import parse_jw
+
+    state, _ = school
+    state["grades"] = state["grades"].replace("2026-2027-1", "2026年秋季学期").replace(
+        "2025-2026-2", "2026年春季学期")
+    grades = parse_jw(state["grades"], "grade")
+    app.store.save_batch("jw", grades, private=True)
+    assert app.academic_summary("2026-2027-1")["course_count"] == 2
+    assert app.academic_summary("2025-2026-2")["course_count"] == 1
+    assert app.academic_summary("2025-2026-3")["course_count"] == 0
+
+
+def test_missing_credits_report_and_exam_window(app, school):
+    state, _ = school
+    state["grades"] = state["grades"].replace("<td>2</td><td>32</td>", "<td></td><td>32</td>")
+    app.refresh("jw")
+    result = app.academic_summary()
+    assert result["missing_credit_count"] == 1 and result["warnings"] and result["status"] == "partial"
+    assert result["weighted_score"]["included_credits"] == 3
+    first = min(app.query("exam", source="jw")["items"], key=lambda r: r["exam_time"])
+    assert first["start_at"] == "2026-11-01T09:00:00+08:00"
+    assert first["end_at"] == "2026-11-01T11:00:00+08:00"
+    assert "due_at" not in first
+
+
 def test_unrelated_preference_and_other_sources_are_untouched(app, school):
     state, _ = school
     before = app.runtime.preferences()

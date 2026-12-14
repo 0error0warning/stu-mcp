@@ -40,29 +40,40 @@ def mystu(vault: Vault, limit: int, *, http_factory=CampusHTTP) -> Collection:
                 for activity in activities.items:
                     link, kind = activity.url, activity.kind
                     detail = {}
-                    aid = item_id("mystu", kind, cid, link or activity.title)
+                    aid = item_id("mystu", kind, cid, activity.inline_id or link or activity.title)
                     detail_state = {"detail_status": "not_read"} if kind == "task" else {}
+                    if activity.moodle_type:
+                        detail_state["moodle_type"] = activity.moodle_type
                     adapter.check_url(link)
                     if kind == "task" and link and detail_count < DETAIL_LIMIT:
                         detail_count += 1
                         try:
-                            detail = adapter.assignment(link)
-                            detail_state = {"detail_status": "read"}
+                            detail = adapter.assignment(link, activity.moodle_type)
+                            detail_state.update(detail_status="read")
+                            detail_state.update({key: value for key, value in detail.items()
+                                                 if key not in ("description", "school_status", "due_at")})
                         except AppError as exc:
                             if exc.code in {"login_expired", "needs_login", "needs_elc_login"}:
                                 exc = AppError("resource_login_required",
                                                "此活动返回登录页；不能据此判断整个 MySTU 会话失效，请先核对该活动原页面。",
                                                "mystu", http_status=exc.http_status)
-                            detail_state = {"detail_status": "unavailable", "detail_error": exc.result()}
+                            detail_state.update(detail_status="unavailable", detail_error=exc.result())
                             result.fail("作业详情", exc, stage="task_detail", course_id=cid, item_id=aid)
                     elif kind == "task" and link:
                         result.limited = True
-                        detail_state = {"detail_status": "limit_reached"}
-                    due = detail.get("due_at") or activity.due_at
+                        detail_state.update(detail_status="limit_reached")
+                    due = detail.get("due_at")
+                    if not due and detail.get("due_at_status") != "removed":
+                        due = activity.due_at
+                        if due:
+                            detail_state["due_at_source"] = "activity"
                     if kind == "task":
-                        detail_state["due_at_status"] = ("available" if due else "not_found_in_detail"
-                                                         if detail_state["detail_status"] == "read"
-                                                         else "detail_" + detail_state["detail_status"])
+                        if due:
+                            detail_state["due_at_status"] = "available"
+                        elif "due_at_status" not in detail_state:
+                            status = detail_state["detail_status"]
+                            detail_state["due_at_status"] = ("not_found_in_detail" if status == "read"
+                                                             else "detail_" + status)
                     result.items.append({"id": aid, "kind": kind, **detail_state, "title": activity.title,
                                          "course": name, **provenance, "url": link or None,
                                          "category": activity.category, "due_at": due,

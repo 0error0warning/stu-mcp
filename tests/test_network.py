@@ -128,6 +128,7 @@ def test_transport_failures_have_distinct_safe_actions(error_type, code, retryab
 
 
 @pytest.mark.parametrize("payload,code", [({"errcode": 401000}, "login_expired"),
+                                          ({"msg": "NOT_LOGGED_IN"}, "login_expired"),
                                           ({"code": "401000"}, "login_expired"),
                                           ({"success": False}, "source_rejected"),
                                           ({"code": 500}, "source_rejected"),

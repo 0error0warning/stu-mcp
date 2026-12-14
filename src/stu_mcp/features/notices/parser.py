@@ -343,7 +343,14 @@ def parse_oa_article(html: str, base: str) -> dict:
         if len(attachments) == 30:
             break
     root = _body_root(soup, "oa", base, has_attachments=bool(attachments))
-    return {"body": text_body(str(root)), "attachments": attachments}
+    body = text_body(str(root))
+    # Some HTTP 200 WebVPN interstitials have no password field or login title.
+    # Keep explicit OA articles about SSO usable; generic wrappers need stronger checks.
+    if (("无需安装客户端和插件" in body and "账号被禁用" in body)
+            or (root.get("id") not in {"spanContent", "docContent"}
+                and "统一身份认证" in body and "忘记密码" in body and len(body) < 500)):
+        raise AppError("needs_login", "OA 返回了认证提示页，原通知正文已保留。", "oa")
+    return {"body": body, "attachments": attachments}
 
 
 def parse_public_article(html: str, base: str) -> dict:

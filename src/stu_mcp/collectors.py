@@ -42,5 +42,5 @@ def default_semester() -> str:
     return f"{year}-{year + 1}-{'1' if today.month >= 8 or today.month == 1 else '2'}"
 
 
-def yuketang(vault: Vault, limit: int) -> Collection:
-    return collect_yuketang(vault, limit, http_factory=CampusHTTP)
+def yuketang(vault: Vault, limit: int, *, retain: frozenset[tuple[str, str]] = frozenset()) -> Collection:
+    return collect_yuketang(vault, limit, http_factory=CampusHTTP, retain=retain)

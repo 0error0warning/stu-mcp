@@ -10,6 +10,7 @@ v0.6.0 默认 HTTP CLI 的实现边界见[认证说明](authentication.md)。下
 
 | 范围 | 归档 |
 | --- | --- |
+| 2026-12-14 课程与通知解析（未发布） | [雨课堂范围与分页、MySTU 回执、OA 正文及教务统计](verification/2026-12-14-course-parsers.md) |
 | v0.7.8 附件停止条件、100条上限与 DSH 0.2.2兼容发行 | [改动、安装及准确提交的发行验收](releases/v0.7.8.md) |
 | 2026-11-15 DeepSeek 思考日志与真实公开页面对照 | [工具决策、交接边界、参数提示及候选复测](verification/2026-11-15-dsh-thinking-study.md) |
 | 2026-11-15 DSH 本机升级与模型调用（后续优化纳入v0.7.8） | [官方 v0.7.7、薄插件0.1.1兼容构建与两轮公开查询](verification/2026-11-15-dsh-local.md) |
