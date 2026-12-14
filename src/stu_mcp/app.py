@@ -134,7 +134,8 @@ class App:
                 result = collectors.yuketang(self.vault, limit, retain=retain)
                 if prior["scan_capped"] or prior["unavailable"]:
                     result.sync = CourseSync()
-                    result.coverage.update(course_snapshot_complete=False, cache_scope_incomplete=True)
+                    result.coverage.update(course_snapshot_complete=False, cache_scope_incomplete=True,
+                                           inventory_complete=False, complete_activity_courses=0)
             unique = {item["id"]: item for item in result.items}
             with key_lock(self.runtime.home, service) if service else nullcontext():
                 expected = result.session_version if result.session_version is not None else initial_session

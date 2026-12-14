@@ -11,6 +11,8 @@ from .adapter import YuketangAdapter
 from .parser import Course
 from .schema import ACTIVITY_LIMIT, ANNOUNCEMENT_LIMIT, MAX_FEED_PAGES
 
+BUDGET_ERRORS = {"request_limit", "request_deadline"}
+
 
 def _feed(adapter: YuketangAdapter, course: Course, semester: str | None, result: Collection,
           *, announcements: bool) -> dict:
@@ -25,6 +27,8 @@ def _feed(adapter: YuketangAdapter, course: Course, semester: str | None, result
         except AppError as exc:
             result.fail(part, exc, stage=stage, course_id=course.id)
             coverage["reason"] = exc.code
+            if exc.code in BUDGET_ERRORS:
+                result.coverage["stopped_reason"] = exc.code
             return coverage
         if seen.intersection(page.identities):
             coverage["reason"] = "repeated_id"
@@ -72,6 +76,8 @@ def _progress(adapter: YuketangAdapter, result: Collection, feeds: dict) -> None
         leaf = item.get("leaf_id")
         if leaf and leaf.isascii() and leaf.isdigit():
             by_course.setdefault(item["course_id"], []).append(item)
+    if "stopped_reason" in result.coverage:
+        return
     for cid, tasks in by_course.items():
         leaves = {item["leaf_id"] for item in tasks}
         coverage = feeds[cid]["progress"] = {"requested": len(leaves), "known": 0, "complete": False}
@@ -80,6 +86,9 @@ def _progress(adapter: YuketangAdapter, result: Collection, feeds: dict) -> None
         except AppError as exc:
             coverage["reason"] = exc.code
             result.fail("学习进度", exc, stage="course_progress", course_id=cid)
+            if exc.code in BUDGET_ERRORS:
+                result.coverage["stopped_reason"] = exc.code
+                break
             continue
         coverage.update(known=len(values), complete=len(values) == len(leaves))
         for task in tasks:
@@ -118,12 +127,14 @@ def yuketang(vault: Vault, limit: int, *, http_factory=CampusHTTP,
                 "url": course.url, "term": course.term, "semester": semester,
                 "course_id": course.id, "teacher": course.teacher,
             })
-            feeds[course.id] = {
-                "activities": _feed(adapter, course, semester, result, announcements=False),
-                "announcements": _feed(adapter, course, semester, result, announcements=True),
-            }
-            if feeds[course.id]["activities"]["complete"] and authoritative:
+            feed = feeds[course.id] = {}
+            feed["activities"] = _feed(adapter, course, semester, result, announcements=False)
+            if feed["activities"]["complete"] and authoritative:
                 result.sync.complete_courses.add(course.id)
+            if "stopped_reason" not in result.coverage:
+                feed["announcements"] = _feed(adapter, course, semester, result, announcements=True)
+            if "stopped_reason" in result.coverage:
+                break
         _progress(adapter, result, feeds)
     result.coverage.update(complete_activity_courses=len(result.sync.complete_courses),
                            course_snapshot_complete=result.sync.complete)

@@ -31,6 +31,8 @@ def feed(app, session, monkeypatch):
             parts = urlparse(url)
             assert parts.scheme == "https" and parts.hostname == "changjiang.yuketang.cn"
             q = parse_qs(parts.query)
+            if state.get("stop_at") == len(state["calls"]):
+                raise AppError(state["mode"], "合成全局限制", "yuketang")
             if "/courses/list" in url:
                 return {"data": {"list": [{"classroom_id": 1, "name": "本期", "term": "202601"}]}}
             if "/logs/learn/1?" in url:
@@ -122,3 +124,14 @@ def test_five_page_budget_never_claims_full_coverage(app, feed):
                                              (8, ("202602", "202603", "202701")), (9, ("202701",))])
 def test_school_year_rollover(month, expected):
     assert parser.term_window(date(2027, month, 1)) == expected
+
+
+@pytest.mark.parametrize("reason", ["request_limit", "request_deadline"])
+@pytest.mark.parametrize("stop_at", [2, 3, 4, 6])
+def test_global_budget_stops_following_reads_without_losing_completed_pages(app, feed, reason, stop_at):
+    feed.update(mode=reason, stop_at=stop_at)
+    result = app.refresh("yuketang")
+    assert result["coverage"]["stopped_reason"] == reason
+    assert len(feed["calls"]) == stop_at and len(result["errors"]) == 1
+    assert app.store.list(sources=("yuketang",), kind="task")["total_count"] == min((stop_at - 2) * 50, 51)
+    assert result["coverage"]["course_snapshot_complete"] is (stop_at >= 4)
