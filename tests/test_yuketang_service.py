@@ -255,3 +255,34 @@ def test_direct_service_and_compatible_entry_match_without_extra_requests(app, s
     assert direct == via_old_entry
     assert len(school["requests"]) == 6
     assert school["contexts"] == ["open", "close", "open", "close"]
+
+
+def test_unknown_term_is_quarantined_without_freezing_other_courses(app, school, monkeypatch):
+    from datetime import date
+
+    from stu_mcp.features.yuketang import parser
+
+    monkeypatch.setattr(parser, "campus_today", lambda: date(2026, 12, 14))
+    school["inventory"]["data"]["list"] = [course(1, 202601), course(2, 202601)]
+    school["activities"]["2"] = {"data": {"activities": [activity(11)]}}
+    school["announcements"]["2"] = {"data": {"data": []}}
+    app.refresh("yuketang")
+    original = {row["course_id"]: row for row in app.query("task", source="yuketang")["items"]}
+    tid = original["2"]["id"]
+    app.store.set_task_status(tid, "done")
+
+    school["inventory"]["data"]["list"][1] = course(2, None)
+    school["activities"]["1"] = {"data": {"activities": []}}
+    coverage = app.refresh("yuketang")["coverage"]
+    assert coverage["unresolved_term_courses"] == 1 and not coverage["course_snapshot_complete"]
+    assert app.store.get(tid)["semester"] == "202601"
+    results = app.query("task", source="yuketang")
+    assert results["total_count"] == 0 and results["unverified_count"] == 1
+    with pytest.raises(AppError) as exc:
+        app.store.get(original["1"]["id"])
+    assert exc.value.code == "not_cached"
+
+    school["inventory"]["data"]["list"][1] = course(2, 202601)
+    app.refresh("yuketang")
+    restored = app.task_detail(tid)["item"]
+    assert restored["status"] == "done" and restored["status_source"] == "manual"

@@ -37,6 +37,7 @@ class Inventory:
     complete: bool
     expected_terms: tuple[str, ...] = ()
     warning: str | None = None
+    unresolved: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -153,10 +154,9 @@ def parse_inventory(payload: object, *, retain: frozenset[tuple[str, str]] = fro
         selected = [c for c in courses if str(c.term) in present]
         selected.extend(c for c in courses if str(c.term) in native and str(c.term) < min(expected)
                         and str(c.term) not in present and (c.id, str(c.term)) in retain)
-        if any(str(c.term) not in native for c in courses):
-            warning = warning or "部分课堂学期无法识别"
+        unresolved = frozenset(c.id for c in courses if str(c.term) not in native)
         semester = next(iter(present)) if len(present) == 1 else None
-        return Inventory(selected, semester, full and (not courses or warning is None), expected, warning)
+        return Inventory(selected, semester, full, expected, warning, unresolved)
     # Login proof describes the returned list independently of today's calendar.
     # Keep the legacy five-digit integer contract separate from six-digit terms.
     terms = [course.term for course in courses if type(course.term) is int]

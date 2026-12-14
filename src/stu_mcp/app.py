@@ -235,7 +235,7 @@ class App:
                     raise AppError("session_changed", "登录状态已变化，未返回活动详情。", source)
             # Do not mix a new observation with cached dates, progress or receipts.
             item = {key: item[key] for key in ("id", "source", "kind", "title", "course", "course_id",
-                    "semester", "url", "moodle_type", "activity_type", "leaf_id", "status") if key in item}
+                    "semester", "url", "moodle_type", "activity_type", "leaf_id", "status", "status_source") if key in item}
             item.update(detail_status="read", collected_at=now(), **detail)
         result = {"ok": True, "cached": not refresh, "item": item, "content_trust": "untrusted_source_data"}
         offset = item.get("exercise", {}).get("next_question_offset")

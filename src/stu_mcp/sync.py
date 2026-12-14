@@ -13,10 +13,12 @@ class CourseSync:
     semester: str | None = None
     complete_courses: set[str] = field(default_factory=set)
     course_terms: dict[str, str] = field(default_factory=dict)
+    # Known classroom IDs with no usable term stay cached, outside the verified scope.
+    unresolved: frozenset[str] = frozenset()
 
     @property
     def complete(self) -> bool:
-        return self.course_ids is not None and self.course_ids.issubset(self.complete_courses)
+        return self.course_ids is not None and not self.unresolved and self.course_ids.issubset(self.complete_courses)
 
     def scope(self) -> dict:
         return {"course_ids": sorted(self.course_ids or ()), "semester": self.semester,
@@ -26,6 +28,8 @@ class CourseSync:
         if item["kind"] not in COURSE_KINDS or self.course_ids is None:
             return False
         cid = item.get("course_id")
+        if cid in self.unresolved:
+            return False
         expected = self.course_terms.get(cid, self.semester)
         # A reused ID in a new term must retire the old local override too.
         if (cid and cid not in self.course_ids) or (expected and item.get("semester") and item["semester"] != expected):

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from .features.jw.schema import JW_SCHEMA_VERSION
+from .features.jw.semesters import semester_matches
 from .features.notices.schema import oa_content_url
 from .huyou import merge_post, searchable_text
 from .runtime import AppError, Runtime, reject_symlinks
@@ -17,6 +18,11 @@ from .vault import Vault
 
 def now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _task_status(item: dict, override: str | None) -> None:
+    item["status"] = override or "todo"
+    item["status_source"] = "manual" if override else "default"
 
 
 def _keep_last_mystu_detail(item: dict, old: dict) -> None:
@@ -237,10 +243,13 @@ class Store:
                 unverified_count += 1
                 continue
             haystack = searchable_text(item) if item["kind"] == "post" else json.dumps(item, ensure_ascii=False)
-            if query and not all(t.casefold() in haystack.casefold() for t in query.split()):
-                continue
-            if item["kind"] == "task" and item["id"] in overrides:
-                item["status"] = overrides[item["id"]]
+            if query:
+                text = haystack.casefold()
+                if not all(t.casefold() in text or (row["source"] == "jw" and semester_matches(item.get("semester"), t))
+                           for t in query.split()):
+                    continue
+            if item["kind"] == "task":
+                _task_status(item, overrides.get(item["id"]))
             items.append(item)
         return {"ok": True, "items": items if _all_items else items[offset:offset + limit], "total_count": len(items),
                 "offset": offset, "has_more": len(items) > offset + limit, "cached": True,
@@ -266,13 +275,13 @@ class Store:
                 if scope and not in_scope(item, self.vault.unprotect(bytes(scope["payload"]))):
                     raise AppError("out_of_scope", "此任务不在当前课程范围，请重新查询任务列表。")
                 override = c.execute("SELECT status FROM task_overrides WHERE id=?", (item_id,)).fetchone()
-                if override:
-                    item["status"] = override["status"]
+                _task_status(item, override["status"] if override else None)
         _normalize_oa_links(item, bool(row["private"]))
         return item
 
     def set_task_status(self, item_id: str, status: str) -> dict:
-        if status not in ("todo", "done", "ignored") or self.get(item_id)["kind"] != "task":
+        self.get(item_id, current_task=True)
+        if status not in ("todo", "done", "ignored"):
             raise AppError("invalid_task", "请选择待办，并使用 todo、done 或 ignored 状态。")
         with self.connect() as c:
             c.execute("INSERT OR REPLACE INTO task_overrides VALUES (?,?)", (item_id, status))

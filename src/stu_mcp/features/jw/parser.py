@@ -138,7 +138,7 @@ def _number(value: str) -> float | None:
 
 def _exam_window(text: str) -> dict:
     match = re.fullmatch(r"(20\d\d)[年/-](\d{1,2})[月/-](\d{1,2})日?\s+(\d{1,2}):(\d{2})"
-                         r"\s*(?:-|—|至|~|～)\s*(\d{1,2}):(\d{2})", text)
+                         r"\s*(?:-|—|至|~|～)\s*(\d{1,2}):(\d{2})", text, re.ASCII)
     if not match:
         return {}
     try:

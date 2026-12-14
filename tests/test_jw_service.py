@@ -187,6 +187,9 @@ def test_cached_academic_summary_matches_chinese_terms_without_counting_other_te
     assert app.academic_summary("2026-2027-1")["course_count"] == 2
     assert app.academic_summary("2025-2026-2")["course_count"] == 1
     assert app.academic_summary("2025-2026-3")["course_count"] == 0
+    assert app.query("grade", source="jw", query="2026-2027-1")["total_count"] == 2
+    assert app.query("grade", source="jw", query="2025-2026-2")["total_count"] == 1
+    assert app.query("grade", source="jw", query="2025-2026-3")["total_count"] == 0
 
 
 def test_missing_credits_report_and_exam_window(app, school):

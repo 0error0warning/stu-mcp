@@ -111,14 +111,17 @@ def yuketang(vault: Vault, limit: int, *, http_factory=CampusHTTP,
         terms = {c.id: str(c.term) for c in inventory.courses} if inventory.expected_terms else {}
         result.sync = CourseSync(
             course_ids=frozenset(course.id for course in inventory.courses) if authoritative else None,
-            semester=inventory.semester, course_terms=terms,
+            semester=inventory.semester, course_terms=terms, unresolved=inventory.unresolved,
         )
         if inventory.expected_terms:
             result.coverage.update(scope="active_terms", expected_terms=list(inventory.expected_terms),
                                    selected_terms=sorted(set(terms.values())))
         if inventory.warning:
             result.coverage["term_warning"] = inventory.warning
-        result.coverage.update(semester=inventory.semester, inventory_complete=authoritative,
+        if inventory.unresolved:
+            result.coverage["unresolved_term_courses"] = len(inventory.unresolved)
+            result.coverage.setdefault("term_warning", "部分课堂学期无法识别，已单独保留其缓存。")
+        result.coverage.update(semester=inventory.semester, inventory_complete=authoritative and not inventory.unresolved,
                                selected_courses=len(inventory.courses))
         for course in inventory.courses[:limit]:
             semester = terms.get(course.id, inventory.semester)
