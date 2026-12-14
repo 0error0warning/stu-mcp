@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 from contextlib import suppress
+from inspect import cleandoc
 from pathlib import Path
 
 import httpx2
@@ -67,7 +68,7 @@ def assert_tool_contract(tools) -> list[str]:
         assert all(current[name].get(field) == previous[name].get(field) for field in CONTRACT_FIELDS), (
             "tool schema/annotations changed: " + name)
     return sorted(name for name in previous
-                  if current[name].get("description") != previous[name].get("description"))
+                  if cleandoc(current[name].get("description") or "") != cleandoc(previous[name]["description"]))
 
 
 class OwnedHTTPProcess:
