@@ -54,7 +54,7 @@ MySTU/雨课堂课程、任务与资源携带 `course_id` / `semester`。MySTU �
 
 只有完整 API 快照才可清理已确认范围。某课完整活动列表中消失的任务和资源可删除，确认完整的空活动列表也有效。雨课堂空课程清单保留上次可靠范围。课程上限、未读分页、字段缺失或读取失败均不能授权清理未知范围。`coverage.inventory_complete`、`complete_activity_courses` 与 `course_snapshot_complete` 区分完整空结果、部分和失败。ELC HTML 可能仅含章节或延迟加载，始终不证明全部活动已读。
 
-MySTU 的 `moodle_type` 区分老版作业、新版作业和测验。`school_status` 保留平台提交信息，`completion_status` 表示课程活动完成情况。详情暂时缺失时，同学期、同课程、同链接上次有效的截止时间可保留为 `due_at_status=last_known`，核对 `due_at_checked_at` 与 `due_at_refresh_status` 后再使用。明确取消时清空截止。旧提交状态只以 `last_known_school_status` 单独呈现。
+MySTU 的 `moodle_type` 区分老版作业、新版作业和测验。`school_status` 保留平台提交信息，`completion_status` 表示课程活动完成情况。详情暂时缺失时，同学期、同课程、同链接上次有效的截止时间可保留为 `due_at_status=last_known`，核对 `due_at_checked_at` 与 `due_at_refresh_status` 后再使用。新详情明确取消或给出含混时间时，不自动套用旧截止。对照原文字段和可选的 activity_due_at。旧提交状态只以 `last_known_school_status` 单独呈现。
 
 详情、个人日程和公告与活动完整性各自独立。`detail_status` / `due_at_status` 区分不可读和正常未设截止；详情失败不能把旧截止时间标成新读取。MySTU 作业详情或日程失败不改变已完整读取的活动范围；雨课堂活动/公告失败互不阻断，公告从不参加任务快照删除。成绩、近期通知、公告和日期窗口日程保留历史。待办本地 `status` 与学校 `school_status` 分开，待办操作不提交学校业务。
 

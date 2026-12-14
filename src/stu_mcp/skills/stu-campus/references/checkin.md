@@ -5,4 +5,4 @@
 3. 调用 `list_checkin_courses()` 列出课程与已选状态；调整选课调用 `select_checkin_courses(course_ids=..., all_courses=...)`（若正在监听，须先暂停，本操作不直接开启监听）。
 4. **仅在用户明确要求时**调用 `start_checkin_monitor(course_ids=..., minutes=90, all_courses=...)` 启动监听与自动签到。`minutes` 支持 `30`/`60`/`90`/`120`/`180`，`0` 表示持续监听并在后台重启后自动恢复；需保持电脑与本机后台运行。定位签到仍需用户在对分易完成。
 5. 后台独立于 MCP 生命周期，退出聊天/MCP 不会停止监听。暂停使用 `pause_checkin_monitor()`（保留后台、登录与历史记录，取消自动恢复）；仅在用户明确要求退出共享后台进程时调用 `stop_checkin_service()`。
-6. 调用 `get_checkin_results(course_id="", limit=20, offset=0)` 读取本机最近最多 200 条已观察签到活动。明确区分 `signed`（本程序提交成功）与 `already_signed`（平台原本已记录出勤），以及 `failed`/`error`/`waiting`/`manual_required`/`skipped`；`results_available=false` 或空列表不等于未签到。
+6. 调用 `get_checkin_results(course_id="", limit=20, offset=0)` 读取本机最近最多 200 条已观察签到活动。明确区分 `signed`（本程序提交成功）与 `already_signed`（平台原本已记录出勤），回执待核实为 `unconfirmed`。另有 `failed`/`error`/`waiting`/`manual_required`/`skipped`；`results_available=false` 或空列表不等于未签到。

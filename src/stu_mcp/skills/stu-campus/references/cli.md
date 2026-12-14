@@ -24,6 +24,7 @@
 | 服务与网络诊断 | `network [--service-id …] [--location-hint unknown\|campus\|off_campus] [--check-login\|--anonymous-only] [--compare-proxy] [--refresh]` · `network-audit [--location-hint …] [--compare-public-dns] [--refresh]` |
 | 宿舍报修草稿和演练 | `repair plan [--fields-file PATH]` · `repair drill [--fields-file PATH]` · `repair preview --browser [--fields-file PATH]`。业务字段从标准输入或 JSON 文件读取。演练展示完整表单后退出。 |
 | 宿舍报修提交 | 仅在用户明确要求提交时使用 `repair drill --fields-file PATH --submit`。业务字段放在本机 JSON 文件，真实终端留给本人核对完整预览并输入“确认提交”。 |
+| 核对作业说明和回执 | `task-detail ITEM_ID [--refresh] [--question-offset N]`，默认读缓存，刷新只读单项 MySTU 或雨课堂普通个人作业 |
 | 本地待办与学生资料 | `task-status ITEM_ID todo\|done\|ignored` · `profile [--college …] [--major …] [--entry-year …] [--interests …]` |
 | 更新与课表导出包 | `update --check` · `update` · `skill-export --skill stu-timetable-export --apply` |
 

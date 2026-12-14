@@ -6,6 +6,9 @@ The source baseline is School Hub commit `13f1b216ac35269d9840b6854ccff64c1e25e5
 ## Product constraints
 
 - Obtain, cache and normalize campus information on demand. The user's agent does the analysis.
+  Keep observations separate from interpretation. Prefer typed source fields and scoped page elements.
+  Preserve relevant original text for the calling agent. Do not infer submission, login or completion from
+  words in an article, task description or log. Unknown or conflicting evidence must remain visible.
   Dorm repair submission is a separate, explicitly user-confirmed transaction.
 - No model API keys, LLM routing, autonomous AI jobs or Hermes runtime dependencies.
 - No private WeChat messages, group chats, decryption, historical scans or chat connectors.
