@@ -323,8 +323,6 @@ def _body_root(soup: BeautifulSoup, source: str, base: str, *, has_attachments: 
                 raise _changed("oa", "页面只有通用容器，无法核对通知正文。")
             # A generic content wrapper containing only navigation is not an article.
             copy = BeautifulSoup(str(root), "html.parser")
-            for node in copy.select("script, style, noscript, nav, header, footer, form"):
-                node.decompose()
             for link in copy.select("a"):
                 if not _download_url(base, link, source):
                     link.decompose()

@@ -425,7 +425,9 @@ def _request(state: dict, url: str, parse: Callable[[httpx.Response], T], *, all
             pass
         else:
             login_document = False
-    if login_document or (document and document.select_one("script[src$='jssdk/common/errcode.js']")):
+    expiry_script = document is not None and any(
+        urlparse(tag["src"]).path.endswith("jssdk/common/errcode.js") for tag in document.select("script[src]"))
+    if login_document or expiry_script:
         raise AppError("login_expired", "WebVPN 会话已失效。", "oa")
     if document and target != url:
         for node in document.find_all(True):

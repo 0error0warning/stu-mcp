@@ -127,6 +127,8 @@ def test_invalid_captcha_never_sends_credentials(code):
 
 @pytest.mark.parametrize("payload,code", [
     ({**identity(), "code": 500}, "login_rejected"),
+    ({"code": 500, "msg": "验证码错误，请重新输入"}, "captcha_rejected"),
+    ({"code": 500, "msg": "验证码错误时请联系管理员"}, "login_rejected"),
     ({"code": 500, "msg": "验证码已过期 PRIVATE_PROSE", "user": {"token": TOKEN}}, "captcha_rejected"),
     ({**identity(), "weakPass": 1}, "interaction_required"),
     ({**identity(), "initPw": 1}, "interaction_required"),

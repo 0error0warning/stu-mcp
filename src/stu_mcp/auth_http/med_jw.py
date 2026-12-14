@@ -26,6 +26,7 @@ from ..features.med_jw.schema import (
     MED_JW_TIMETABLE_URL,
     MED_JW_TOKEN_HEADER,
 )
+from ..parsing import message_label
 from ..runtime import AppError
 from .transport import HTTPFlow
 from .types import Candidate
@@ -74,7 +75,7 @@ def _success(payload: dict) -> None:
         # Provider prose is inspected only for challenge classification, never
         # reflected into errors, logs, the proof object or MCP responses.
         message = payload.get("msg")
-        if isinstance(message, str) and message.strip().partition(" ")[0] in {"验证码错误", "验证码已过期"}:
+        if isinstance(message, str) and message_label(message) in {"验证码错误", "验证码已过期"}:
             raise _error("captcha_rejected", "验证码未通过或已过期，请重新发起登录获取新图片。")
         raise _error("login_rejected", "医学院教务未接受本次认证，请核对本地口令后重新登录。")
     if any(payload.get(name) in (1, "1", True) for name in ("weakPass", "initPw", "twofactorAuth")):

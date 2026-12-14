@@ -122,6 +122,9 @@ def test_changed_image_never_prompts_or_sends_password(image, media_type):
 
 
 @pytest.mark.parametrize("html,code", [("验证码错误：SYNTHETIC_PRIVATE_PROSE", "captcha_rejected"),
+                                      ('<title>一卡通</title><form><label>账户</label><input type="password">'
+                                       '<span class="error">验证码不正确！请重试</span></form>', "captcha_rejected"),
+                                      ('<p>验证码错误时请刷新</p><input type="password">', "login_rejected"),
                                       ('<input type="password" name="passwd">', "login_rejected")])
 def test_expired_challenge_or_rejected_password_is_one_post_only(app, html, code):
     transport, calls = protocol(login_html=html)

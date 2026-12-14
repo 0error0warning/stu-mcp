@@ -300,3 +300,12 @@ def test_html_attachment_heading_is_not_an_access_gate():
     from stu_mcp.features.notices.parser import validate_attachment_page
 
     validate_attachment_page("<h1>安全验证工作指南</h1><p>请阅读安全验证流程</p>", OA, "oa")
+
+
+def test_oa_preserves_grouped_table_rows_and_nested_article_headings():
+    html = ("<article><section><header>提交要求</header><table>"
+            "<tr><th><p>时间</p></th><th><p>地点</p></th></tr>"
+            "<tr><td><div>周一<br>上午</div></td><td><p>教室</p></td></tr></table>"
+            "<blockquote><footer>引文出处</footer></blockquote></section></article>")
+    assert parse_oa_article(html, OA)["body"].splitlines() == [
+        "提交要求", "时间 | 地点", "周一 上午 | 教室", "引文出处"]

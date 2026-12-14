@@ -177,7 +177,7 @@ def list_snapshot(markup: str) -> dict:
     clear &= (len(status) == 1 and status[0].name == "select" and len(selected(status[0])) == 1
               and selected(status[0])[0].get_text().strip() == "全部")
     grids = soup.select("#DataGrid1")
-    labels = {node.get_text(strip=True) for node in soup.select("h1,h2,h3,span,p,td,div,font")
+    labels = {node.get_text(strip=True) for node in soup.select("h1,h2,h3,span,p,td,th,div,font,b,strong,label")
               if not node.find(["table", "input", "select"]) and not node.find_parent(id="DataGrid1")
               and node.get("id") != "DataGrid1"}
     empty = bool(labels.intersection({"没有任何数据", "没有任何数据!", "没有任何数据！"}))

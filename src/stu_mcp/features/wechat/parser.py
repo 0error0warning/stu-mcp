@@ -36,7 +36,10 @@ def _check_interstitial(soup) -> None:
     gate = soup.select_one(".weui-msg__text-area, #js_verify, .weui_msg")
     if gate and gate.get("id") == "js_verify":
         raise AppError("captcha_required", "来源要求人工验证，请在原文页面检查。", "wechat")
-    prompt = gate or soup.select_one("h1, h2, title") or soup
+    if gate:
+        prompt = gate.select_one(".weui-msg__title, h1, h2") or gate
+    else:
+        prompt = soup.select_one("h1, h2") or soup.select_one("title") or soup
     message = clean(prompt.get_text(" ", strip=True)).rstrip("。！!")
     if message in {"访问过于频繁", "操作过于频繁"}:
         raise AppError("rate_limited", "来源限制访问频率，请稍后重试。", "wechat")
@@ -79,11 +82,12 @@ def parse_article(html: str) -> dict:
             image_count = len(fragment.select("img"))
             body = readable_text(fragment)
 
-    if not (title and (account or published) and body):
+    short = len("".join(body.split())) < 20
+    if short or not title or not (account or published):
         _check_interstitial(soup)
     if not title or not (account or published):
         raise AppError("schema_changed", "未识别到完整文章元数据；未把页面当成正文。", "wechat")
-    if len("".join(body.split())) < 20:
+    if short:
         raise AppError("insufficient_content", "正文不足 20 个非空白字符，可能是纯图片、音视频或尚未加载；未做 OCR。", "wechat")
     return {"title": title, "account": account or None, "author": author or None,
             "published_at": published or None, "text": body, "extraction": method,

@@ -203,13 +203,15 @@ def continuation(html: str, current_url: str) -> str | None:
     if soup.select_one("table#tables") or not soup.find("form"):
         return None
     forms = soup.select('form#form1, form[name="form1"]')
-    if len(forms) != 1:
+    if len(forms) != 1 or len(soup.find_all("form")) != 1:
         raise changed()
     form = forms[0]
     # Only the observed empty continuation form and its one-second timer are allowed.
-    timers = [script for script in soup.select("script:not([src])") if re.fullmatch(
+    scripts = (" ".join(line for line in script.get_text().splitlines() if not line.lstrip().startswith("//"))
+               for script in soup.select("script:not([src])"))
+    timers = [code for code in scripts if re.fullmatch(
         r"""setTimeout\(\s*(['"])document\.(?:form1|forms\[0\])\.submit\(\)\1\s*,\s*1000\s*\);?""",
-        script.get_text().strip())]
+        code.strip())]
     if (str(form.get("method", "get")).lower() != "post" or form.select("input,select,textarea,button")
             or len(timers) != 1):
         raise changed()

@@ -50,6 +50,12 @@ def test_js_expression_is_not_executed_or_accepted_as_complete_body():
 
 @pytest.mark.parametrize("html,code", [
     ('<h1>环境异常</h1><p>请验证后继续</p>', "captcha_required"),
+    ('<title>微信公众平台</title><h1>该内容已被发布者删除</h1>', "article_unavailable"),
+    ('<div class="weui-msg__text-area"><h2 class="weui-msg__title">访问过于频繁</h2>'
+     '<p>请稍后再试</p></div>', "rate_limited"),
+    ('<div id="activity-name">标题</div><span id="js_name">账号</span><div id="js_content">占位</div>'
+     '<div class="weui-msg__text-area"><h2 class="weui-msg__title">环境异常</h2><p>请完成验证</p></div>',
+     "captcha_required"),
     ('<div class="weui-msg__text-area">访问过于频繁</div>', "rate_limited"),
     ('<div>该内容已被发布者删除</div>', "article_unavailable"),
     ('<div>参数错误</div>', "article_unavailable"),

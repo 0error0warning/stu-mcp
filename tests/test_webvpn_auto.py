@@ -179,7 +179,7 @@ def test_valid_session_is_reused_without_reading_saved_password(app, vpn_session
     assert result.session_version == app.vault.fingerprint("webvpn")
 
 
-@pytest.mark.parametrize("rejection", [401, "redirect", "html", "spa"])
+@pytest.mark.parametrize("rejection", [401, "redirect", "html", "spa", "spa_version"])
 def test_server_expiry_renews_once_and_refresh_can_save_private_oa(app, vpn_session, monkeypatch, rejection):
     WebVPNConfig(app.vault).configure(FIELDS)
     old = {"cookies": [{**vpn_session["cookies"][0], "value": "OLD_SYNTHETIC_COOKIE"}], "origins": []}
@@ -195,6 +195,8 @@ def test_server_expiry_renews_once_and_refresh_can_save_private_oa(app, vpn_sess
                 return httpx.Response(302, headers={"location": "https://webvpn.stu.edu.cn/portal/#!/login"})
             if rejection == "html":
                 return httpx.Response(200, text='<input type="password">')
+            if rejection == "spa_version":
+                return httpx.Response(200, text='<script src="./jssdk/common/errcode.js?v=1"></script>')
             if rejection == "spa":
                 return httpx.Response(200, text='<title>Loading...</title><script src="./jssdk/common/errcode.js"></script>')
             return httpx.Response(rejection)

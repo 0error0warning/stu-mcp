@@ -263,6 +263,8 @@ def test_read_urls_reject_noncanonical_or_sensitive_routes(url):
 def test_continuation_is_only_observed_readonly_proceeding_form():
     assert continuation(proceeding(), CARD_HISTORY_URL) == CARD_HISTORY_URL + "?__continue=synthetic-next"
     assert continuation(history(), CARD_HISTORY_URL) is None
+    commented = proceeding().replace("<script>", "<script>\n// 延迟继续查询\n")
+    assert continuation(commented, CARD_HISTORY_URL) == CARD_HISTORY_URL + "?__continue=synthetic-next"
     for html in (proceeding().replace("1000", "60000"), proceeding().replace("submit()", "write()"),
                  proceeding().replace("</form>", '<input name="passwd"></form>'),
                  proceeding().replace("form1", "otherForm")):

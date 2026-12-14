@@ -198,7 +198,8 @@ def decode_activities(rows: list, *, complete: bool) -> Activities:
         activity = Activity(
             title=title, url=link, category=category, moodle_type=moodle_type, inline_id=inline_id,
             due_at=stamp(row.get(ACTIVITY_FIELDS["due_at"])),
-            description=optional_text(row.get(ACTIVITY_FIELDS["description"]), "活动内容")[:6000])
+            description=(row["description"] if inline_id and isinstance(row.get("description"), str)
+                         else optional_text(row.get(ACTIVITY_FIELDS["description"]), "活动内容"))[:6000])
         identity = (activity.kind, activity.inline_id or activity.url or activity.title)
         if identity in identities:
             raise schema_error("MySTU 活动标识重复，无法确认课程活动范围。")
@@ -226,7 +227,7 @@ def parse_elc(html: str, base: str) -> list[dict]:
             # Keep the label under its own stable module id, never a quoted link.
             key = node.get("id", "")
             content = node.select_one(".contentwithoutlink, .activity-description, .description") or node
-            body = clean(content.get_text(" ", strip=True))
+            body = readable_text(content)
             if body and re.fullmatch(r"module-[0-9]+", key):
                 records.append({"activityTitle": body[:90], "activityUrl": base,
                                 "activityCategory": "label", "moodleType": "label",

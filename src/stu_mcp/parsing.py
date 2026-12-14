@@ -68,14 +68,15 @@ def is_login(html: str | BeautifulSoup) -> bool:
 
 def readable_text(node: Tag) -> str:
     """Consume an isolated content node, keeping paragraphs and table cells separate."""
-    for child in node.select("script, style, noscript, template, iframe, svg, nav, header, footer, form, [hidden]"):
+    for child in node.select("script, style, noscript, template, iframe, svg, nav, form, [hidden], [aria-hidden=true]"):
         child.decompose()
     for br in node.select("br"):
         br.replace_with("\n")
-    for cell in node.select("th, td"):
-        if cell.find_next_sibling(["th", "td"]):
-            cell.append(" | ")
-    for block in node.select("p, section, div, li, h1, h2, h3, h4, blockquote, tr, dt, dd"):
+    for row in reversed(node.select("tr")):
+        cells = row.find_all(["td", "th"], recursive=False)
+        if cells:
+            row.replace_with("\n" + " | ".join(clean(c.get_text(" ")) for c in cells) + "\n")
+    for block in node.select("p, section, div, li, h1, h2, h3, h4, blockquote, header, footer, dt, dd"):
         block.append("\n")
     return "\n".join(filter(None, map(clean, node.get_text().splitlines())))
 
@@ -83,7 +84,15 @@ def readable_text(node: Tag) -> str:
 def text_body(html: str, limit: int = 60000) -> str:
     soup = BeautifulSoup(html, "html.parser")
     node = soup.select_one("#docContent, #content, #vsb_content, .v_news_content, article, main")
+    if not node:
+        for child in soup.select("header, footer"):
+            child.decompose()
     return readable_text(node or soup)[:limit]
+
+
+def message_label(message: str) -> str:
+    """Read a short result label from an error field, excluding any explanatory suffix."""
+    return re.split(r"[\s:：,，。!！]", message.strip(), maxsplit=1)[0]
 
 
 def published(text: str) -> str | None:

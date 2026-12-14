@@ -74,8 +74,9 @@ PAGE_PROBLEM_SCRIPT = """body => {
 }"""
 LIST_SCRIPT = """body => {
   const problem = (""" + PAGE_PROBLEM_SCRIPT + """)(body);
-  const labels = Array.from(body.querySelectorAll('h1,h2,h3,span,p,td,div,font'))
-    .filter(el => !el.closest('#DataGrid1,nav,aside,footer') && !el.querySelector('table,input,select'))
+  const labels = Array.from(body.querySelectorAll('h1,h2,h3,span,p,td,th,div,font,b,strong,label'))
+    .filter(el => !el.closest('#DataGrid1,nav,aside,footer,[hidden]') &&
+      !el.querySelector('table,input,select,nav,aside,footer,[hidden]'))
     .map(el => el.innerText.trim());
   const ids = ['tb_AppBill_ID','tb_AppBill_Title','tb_Appbill_from_Date','tb_Appbill_to_Date'];
   const filtersClear = ids.every(id => body.querySelectorAll('#'+id).length === 1 &&

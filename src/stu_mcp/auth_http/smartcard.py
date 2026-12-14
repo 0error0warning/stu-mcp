@@ -9,6 +9,7 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 from ..features.smartcard.parser import decode, parse_profile
+from ..parsing import message_label
 from ..runtime import AppError
 from ..sources import SMARTCARD_BASE
 from .transport import HTTPFlow
@@ -87,8 +88,9 @@ def acquire_state(username: str, password: str, *, captcha, check, transport=Non
         # Never use the login page's arbitrary error prose in a public result.
         html = decode(response)
         page = BeautifulSoup(html, "html.parser")
-        message = page.get_text(" ", strip=True).partition("：")[0]
-        if message in {"验证码错误", "验证码不正确"}:
+        prompt = page.select_one("[role=alert], .error, .errorMessage, #error, #msg")
+        message = (prompt or page).get_text(" ", strip=True)
+        if message_label(message) in {"验证码错误", "验证码不正确"}:
             raise AppError("captcha_rejected", "验证码未通过，请重新发起登录获取新图片。", "smartcard")
         if page.select_one('input[type="password"]'):
             raise AppError("login_rejected", "一卡通未接受本次登录，请核对查询密码和验证码。", "smartcard")
