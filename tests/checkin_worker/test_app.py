@@ -314,7 +314,10 @@ def test_extra_parameters_and_bad_host_cannot_call_backend(http_server):
 
 
 def test_instance_lock_prevents_duplicate_workers(tmp_path):
-    with InstanceLock(tmp_path), pytest.raises(OperationError), InstanceLock(tmp_path):
+    # A contender must not initialize byte zero before it has acquired the lock.
+    first = InstanceLock(tmp_path)
+    assert (tmp_path / "worker.lock").stat().st_size == 0
+    with first, pytest.raises(OperationError), InstanceLock(tmp_path):
         pass
 
 

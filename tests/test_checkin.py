@@ -221,6 +221,18 @@ def test_mutation_timeout_is_not_retried_or_reported_as_success(local):
     assert "sensitive-token" not in json.dumps(result)
 
 
+def test_first_launch_waits_for_ownership_before_writing_an_empty_lock(tmp_path):
+    client = CheckinClient(tmp_path, startup_timeout=0)
+    path = tmp_path / "launch.lock"
+    with path.open("w+b") as held:
+        _lock(held)
+        with pytest.raises(TimeoutError), client._launch_lock():
+            pytest.fail("a second launcher acquired the same lock")
+        assert os.fstat(held.fileno()).st_size == 0
+    with client._launch_lock():
+        assert path.stat().st_size == 1
+
+
 def test_concurrent_clients_launch_once(local):
     first, _, _, info = local
     (first.home / "runtime.json").unlink()

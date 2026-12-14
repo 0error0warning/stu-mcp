@@ -18,7 +18,7 @@ from typing import Protocol
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from .runtime import AppError, Runtime, checkin_home
+from .runtime import AppError, Runtime, checkin_home, initialize_locked_file
 
 MAX_CREDENTIAL_BYTES = 1024 * 1024
 
@@ -200,10 +200,7 @@ class FileKeyStore:
                     if time.monotonic() >= deadline:
                         raise _storage_error("安全凭据正在由其他进程更新，请稍后重试。") from None
                     time.sleep(0.025)
-            # Windows permits a byte-range lock past EOF; initialize only after ownership.
-            if not os.fstat(stream.fileno()).st_size:
-                stream.write(b"0")
-                stream.flush()
+            initialize_locked_file(stream)
             yield
         except AppError:
             raise

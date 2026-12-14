@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 from stu_mcp import __version__
+from stu_mcp.runtime import initialize_locked_file
 
 from .controller import Controller, OperationError
 from .http_server import LoopbackHTTPServer
@@ -184,9 +185,6 @@ class InstanceLock:
     def __init__(self, home: Path):
         home.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.handle = (home / "worker.lock").open("a+b")
-        if self.handle.tell() == 0:
-            self.handle.write(b"0")
-            self.handle.flush()
 
     def __enter__(self):
         self.handle.seek(0)
@@ -200,6 +198,11 @@ class InstanceLock:
         except OSError:
             self.handle.close()
             raise OperationError("本地服务已在运行。") from None
+        try:
+            initialize_locked_file(self.handle)
+        except OSError:
+            self.handle.close()
+            raise
         return self
 
     def __exit__(self, *_):

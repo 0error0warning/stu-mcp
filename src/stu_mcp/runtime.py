@@ -8,6 +8,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from platformdirs import user_data_path
 
@@ -113,6 +114,16 @@ def reject_symlinks(path: Path) -> None:
         raise AppError("unsafe_path", "路径包含符号链接，已停止操作。")
 
 
+def initialize_locked_file(stream: BinaryIO) -> None:
+    """Keep the marker for older clients, only after owning byte zero.
+
+    Windows can lock past EOF. Writing first can collide with a concurrent owner.
+    """
+    if not os.fstat(stream.fileno()).st_size:
+        stream.write(b"0")
+        stream.flush()
+
+
 @contextmanager
 def key_lock(home: Path, name: str = "key"):
     """Serialize key creation / short session mutations across MCP processes."""
@@ -139,11 +150,7 @@ def key_lock(home: Path, name: str = "key"):
                     raise AppError("local_state_busy", "本地安全状态正在变更，请稍后重试。") from None
                 time.sleep(0.05)
         try:
-            # Windows permits locking past EOF. Initialize only while holding
-            # byte zero, so another holder cannot reject a pre-lock flush.
-            if not os.fstat(stream.fileno()).st_size:
-                stream.write(b"0")
-                stream.flush()
+            initialize_locked_file(stream)
             yield
         finally:
             stream.seek(0)

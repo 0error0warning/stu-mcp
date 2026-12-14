@@ -16,7 +16,7 @@ import httpx
 
 from .checkin_process import launch_windows_worker
 from .http_privacy import private_http_logging
-from .runtime import checkin_home
+from .runtime import checkin_home, initialize_locked_file
 
 LABELS = {"service_not_started": "服务未启动", "not_logged_in": "未登录", "paused": "已暂停",
           "monitoring": "监听中", "query_error": "查询异常", "starting": "正在启动", "stopping": "正在暂停"}
@@ -163,9 +163,6 @@ class CheckinClient:
     def _launch_lock(self):
         self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
         with (self.home / "launch.lock").open("a+b") as stream:
-            if not stream.tell():
-                stream.write(b"0")
-                stream.flush()
             deadline = time.monotonic() + self.startup_timeout
             while True:
                 try:
@@ -176,6 +173,7 @@ class CheckinClient:
                         raise TimeoutError from None
                     time.sleep(0.1)
             try:
+                initialize_locked_file(stream)
                 yield
             finally:
                 _lock(stream, release=True)

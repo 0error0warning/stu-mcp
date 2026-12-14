@@ -17,7 +17,7 @@ from typing import BinaryIO
 
 from platformdirs import user_cache_path
 
-from .runtime import reject_symlinks
+from .runtime import initialize_locked_file, reject_symlinks
 
 
 class UpdateBusy(RuntimeError):
@@ -39,9 +39,6 @@ def _acquire(path: Path) -> BinaryIO | None:
     stream = path.open("a+b")
     try:
         os.chmod(path, 0o600)
-        if not path.stat().st_size:
-            stream.write(b"0")
-            stream.flush()
         stream.seek(0)
         if os.name == "nt":
             import msvcrt
@@ -49,6 +46,7 @@ def _acquire(path: Path) -> BinaryIO | None:
         else:
             import fcntl
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        initialize_locked_file(stream)
         return stream
     except OSError as exc:
         stream.close()
