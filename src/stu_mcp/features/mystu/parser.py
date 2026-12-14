@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urljoin, urlparse, urlunparse
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString
 
 from ...pagination import complete_list
 from ...parsing import clean, is_login, item_id, parse_date, stamp
@@ -22,9 +22,10 @@ from .schema import (
     COURSE_CONTENT_SELECTOR,
     COURSE_FIELDS,
     DESCRIPTION_SELECTOR,
-    DETAIL_LABELS,
+    DETAIL_FIELDS,
     EVENT_LIMIT,
     ITEMS_FIELD,
+    NO_DUE_DATE,
     SCHEDULE_FIELDS,
     TASK_CATEGORIES,
 )
@@ -169,6 +170,13 @@ def parse_inventory(payload: dict) -> Inventory:
     return Inventory(result, complete, semester)
 
 
+def _module(url: str) -> str:
+    try:
+        return urlparse(url).path.partition("/mod/")[2].partition("/")[0]
+    except ValueError:
+        raise schema_error("活动链接格式无法识别。") from None
+
+
 def decode_activities(rows: list, *, complete: bool) -> Activities:
     if any(not isinstance(row, dict) for row in rows):
         raise schema_error("MySTU 活动字段发生变化。")
@@ -181,8 +189,7 @@ def decode_activities(rows: list, *, complete: bool) -> Activities:
             raise schema_error("MySTU 活动缺少标题，未把解析失败当作空列表。")
         link = optional_text(row.get(ACTIVITY_FIELDS["url"]), "活动链接")
         category = optional_text(row.get(ACTIVITY_FIELDS["category"]), "活动分类") or "resource"
-        module = re.search(r"/mod/(assign|assignment|quiz)/", link.split("?", 1)[0])
-        moodle_type = module[1] if module else row.get("moodleType")
+        moodle_type = _module(link) or row.get("moodleType")
         if moodle_type not in ("assignment", "assign", "quiz", "label"):
             moodle_type = category if category in TASK_CATEGORIES else None
         inline_id = row.get("inlineId") if category == "label" else None
@@ -229,8 +236,7 @@ def parse_elc(html: str, base: str) -> list[dict]:
         if link is None:
             raise schema_error("ELC 部分活动缺少链接，保留原缓存。")
         url = urljoin(base, str(link["href"]))
-        match = re.search(r"/mod/([^/]+)/", urlparse(url).path)
-        category = match.group(1) if match else "resource"
+        category = _module(url) or "resource"
         title_node = node.select_one(ACTIVITY_TITLE_SELECTOR) or link
         title = clean(title_node.get_text(" ", strip=True))
         if not title or url in seen:
@@ -242,53 +248,59 @@ def parse_elc(html: str, base: str) -> list[dict]:
     return records
 
 
-def _group_upload(accounts: set[str], scope) -> bool:
-    tables = scope.select("table.groupmanagementtable")
-    if len(tables) != 1 or len(accounts) != 1:
-        return False
-    rows = tables[0].select("tr")
-    member = any("团队成员" in row.get_text() and accounts.intersection(row.stripped_strings)
-                 for row in rows)
-    return member and any("提交的作业" in row.get_text() and row.select_one(".files a[href*='/mod_assignment/']")
-                          for row in rows)
+def _detail_rows(scope):
+    for row in scope.select("tr"):
+        if row.find_parent(class_=["quizattemptsummary", "groupmanagementtable"]):
+            continue
+        cells = row.find_all(["th", "td"], recursive=False)
+        if len(cells) == 2 and not row.find("table"):
+            yield cells[0], cells[1]
+    for term in scope.select("dt"):
+        sibling = term.find_next_sibling()
+        if sibling and sibling.name == "dd":
+            yield term, sibling
 
 
-def _submission(accounts: set[str], scope, kind: str | None, value: str | None) -> str | None:
-    # The finalization form is stronger evidence than an old status or file.
-    if kind in (None, "assignment"):
-        controls = scope.select_one("input[name='action'][value='finalize'], [name='formarking']")
-        if controls or any(re.fullmatch(r"发送评分请求|编辑文件|send for marking|edit files",
-                                        clean(b.get("value") or b.get_text()), re.I)
-                           for b in scope.select("button, input[type='submit'], input[type='button']")):
-            return "草稿（未提交）"
-    if value:
-        if re.search(r"草稿|\bdraft\b", value, re.I):
-            return "草稿（未提交）"
-        return {"已提交请评分": "已提交", "已提交供评分": "已提交", "submitted for grading": "已提交",
-                "没有尝试": "未提交", "no attempt": "未提交"}.get(value.casefold(), value)
+def _evidence(scope, kind: str | None) -> dict:
+    """Return visible, scoped observations. No form payloads or file URLs."""
+    evidence = {}
+    if kind in (None, "assignment", "assign"):
+        for key, selector in (("files", "#userfiles .files a, .submissionstatustable .fileuploadsubmission a"),
+                              ("group_files", "table.groupmanagementtable .files a")):
+            files = [clean(a.get_text(" "))[:200] for a in scope.select(selector, limit=20)]
+            if files:
+                evidence[key] = files
+        if scope.select_one("input[name=action][value=finalize], [name=formarking]"):
+            evidence["finalize_control"] = True
     if kind in (None, "quiz"):
-        for cell in scope.select("table.quizattemptsummary tr td"):
-            receipt = cell.select_one(".statedetails")
-            if (receipt and re.match(r"^(?:已结束|已完成|finished\b)", clean(cell.get_text(" ")), re.I)
-                    and re.match(r"^(?:已提交|submitted\b)", clean(receipt.get_text(" ")), re.I)):
-                return "已提交"
-    if kind in (None, "assignment"):
-        files = scope.select_one("#userfiles .files a[href*='file.php/'], #userfiles .files a[href*='file.php?']")
-        if files or _group_upload(accounts, scope):
-            if re.search(r"等待评分[，,。 ]*不能再修改|submitted for marking.{0,30}cannot be (?:updated|changed)",
-                         clean(scope.get_text(" ")), re.I):
-                return "已提交"
-            return "文件已上传，待核实"
-        if "还没有提交文件" in scope.get_text(" ", strip=True):
-            return "还没有提交文件"
-    return None
+        attempts = [clean(cell.get_text(" "))[:500] for cell in
+                    scope.select("table.quizattemptsummary td:has(.statedetails)", limit=20)]
+        if attempts:
+            evidence["attempts"] = attempts
+    buttons = scope.select("button, input[type=submit], input[type=button]", limit=20)
+    actions = [clean(b.get_text(" ") if b.name == "button" else b.get("value"))[:150] for b in buttons]
+    if any(actions):
+        evidence["actions"] = [a for a in actions if a]
+    messages = [clean(node.get_text(" "))[:500] for node in
+                scope.select("#userfiles, .notifymessage, .notifyproblem, .quizinfo, [role=status]", limit=10)]
+    # Older Moodle puts its own note immediately after the upload container.
+    upload = scope.select_one("#userfiles")
+    if upload and type(upload.next_sibling) is NavigableString:
+        messages.append(clean(upload.next_sibling)[:500])
+    if any(messages):
+        evidence["messages"] = [m for m in messages if m]
+    return evidence
 
 
 def parse_assignment(html: str, moodle_type: str | None = None) -> dict:
     if is_login(html):
         raise AppError("needs_elc_login", "作业详情需要学校页面登录。", "mystu")
     soup = BeautifulSoup(html, "html.parser")
-    intros = soup.select(DESCRIPTION_SELECTOR)
+    for node in soup.select("nav, aside, header, footer, .logininfo, .breadcrumb, .block_navigation, "
+                            "script, style, template, noscript, [hidden], [aria-hidden=true]"):
+        node.decompose()
+    scope = soup.select_one("#region-main") or soup
+    intros = scope.select(DESCRIPTION_SELECTOR)
     # Moodle may wrap #intro in .activity-description. Nested candidates are
     # one description region; independent regions have no unambiguous owner.
     roots = [node for node in intros if not any(parent in intros for parent in node.parents)]
@@ -296,53 +308,43 @@ def parse_assignment(html: str, moodle_type: str | None = None) -> dict:
         raise schema_error("ELC 作业说明出现多个候选区域，保留原缓存。")
     intro = roots[0] if roots else None
     recognized_page = bool(soup.select_one(ASSIGNMENT_PAGE_SELECTOR))
-    description = clean(intro.get_text(" ", strip=True))[:6000] if intro else ""
+    description = clean(intro.get_text(" ", strip=True)) if intro else ""
     if intro is not None:
         intro.decompose()
-    # The account marker can live in the navbar. No navigation copy is a receipt.
-    accounts = {clean(a.get_text()) for a in soup.select(
-        ".logininfo a[href*='/user/view.php'], .logininfo a[href*='/user/profile.php']"
-    ) if clean(a.get_text())}
-    for node in soup.select("nav, aside, .breadcrumb, .block_navigation, script, style, template"):
-        node.decompose()
-    scope = soup.select_one("#region-main") or soup
-    pairs = []
-    for row in scope.select("tr"):
-        cells = row.find_all(["th", "td"], recursive=False)
-        if len(cells) >= 2 and not any(cell.find("table") for cell in cells):
-            pairs.append((clean(cells[0].get_text(" ", strip=True)).lower(),
-                          clean(cells[-1].get_text(" ", strip=True))))
-    for term in scope.select("dt"):
-        sibling = term.find_next_sibling("dd")
-        if sibling:
-            pairs.append((clean(term.get_text(" ", strip=True)).lower(),
-                          clean(sibling.get_text(" ", strip=True))))
-    values, recognized_field = {}, False
-    for field, pattern in DETAIL_LABELS.items():
-        matches = [value for label, value in pairs if re.fullmatch(pattern, label)]
-        if len(matches) > 1:
+    fields, extra = {}, []
+    for key, cell in _detail_rows(scope):
+        label, value = clean(key.get_text(" ")), clean(cell.get_text(" "))
+        field = DETAIL_FIELDS.get(label.casefold().rstrip(":：").strip())
+        if not field:
+            if len(extra) < 20 and label and key.find_parent(class_="submissionstatustable"):
+                extra.append({"label": label[:80], "value": value[:500]})
+            continue
+        if field in fields:
             raise schema_error("ELC 作业详情的关键字段重复，无法确认实际内容。")
-        recognized_field |= bool(matches)
-        values[field] = matches[0] if matches else None
-    if not recognized_page and not recognized_field:
+        fields[field] = value
+    if not recognized_page and not fields:
         raise schema_error("ELC 未返回可识别的作业详情；未把错误页面当作已读取。")
-    raw = values["school_status"]
-    status = _submission(accounts, scope, moodle_type, raw)
-    due_text = values["due_at"] or values["closes_at"]
-    result = {"due_at": parse_date(due_text), "school_status": status, "description": description}
-    if raw and raw != status:
-        result["submission_status_raw"] = raw
-    if values["completion_status"]:
-        result["completion_status"] = values["completion_status"]
-    for field in ("opens_at", "closes_at"):
-        if values[field]:
-            result[field] = parse_date(values[field])
+    result = {"school_status": fields.get("school_status"), "description": description[:6000]}
+    if len(description) > 6000:
+        result["description_truncated"] = True
+    if fields.get("completion_status"):
+        result["completion_status"] = fields["completion_status"]
+    evidence = _evidence(scope, moodle_type)
+    if extra:
+        evidence["other_fields"] = extra
+    if evidence:
+        result["evidence"] = evidence
+    for field in ("opens_at", "closes_at", "due_at"):
+        if field == "due_at" or fields.get(field):
+            result[field] = parse_date(fields.get(field))
+            if fields.get(field):
+                result[field + "_raw"] = fields[field][:500]
     if result["due_at"]:
-        result["due_at_source"] = "due_date" if values["due_at"] else "close_time"
-    elif due_text:
-        result["due_at_raw"] = due_text[:160]
-        result["due_at_status"] = "removed" if re.fullmatch(
-            r"无|无截止时间|未设置截止时间|已取消|no due date|none", due_text, re.I) else "unparsed"
+        result["due_at_source"] = "due_date"
+    elif fields.get("due_at"):
+        result["due_at_status"] = "removed" if fields["due_at"].casefold() in NO_DUE_DATE else "unparsed"
+    elif moodle_type == "quiz" and result.get("closes_at"):
+        result.update(due_at=result["closes_at"], due_at_source="close_time")
     return result
 
 

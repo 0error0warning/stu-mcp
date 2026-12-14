@@ -12,7 +12,7 @@ CST = timezone(timedelta(hours=8))
 
 
 def clean(value: object) -> str:
-    return re.sub(r"\s+", " ", str(value or "")).strip()
+    return " ".join(str(value or "").split())
 
 
 def item_id(source: str, kind: str, *parts: object) -> str:
@@ -33,22 +33,21 @@ def stamp(value: object) -> str | None:
 def parse_date(value: str | None) -> str | None:
     if not value:
         return None
-    day = re.fullmatch(r"(20\d{2})[年/.-](\d{1,2})[月/.-](\d{1,2})日?", value)
-    if day:
-        try:
-            return datetime(*map(int, day.groups())).date().isoformat()
-        except ValueError:
-            return None
-    match = re.search(r"(20\d{2})[年/.-](\d{1,2})[月/.-](\d{1,2})日?.*?(\d{1,2}):(\d{2})", value)
+    value = clean(value)
+    # Only a whole date field is a timestamp. Never splice times across prose.
+    match = re.fullmatch(
+        r"(20[0-9]{2})[年/.-]([0-9]{1,2})[月/.-]([0-9]{1,2})日?"
+        r"(?:(?: (?:星期|周)[一二三四五六日天])?[ T]([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?)?", value)
     if match:
         try:
-            return datetime(*map(int, match.groups()), tzinfo=CST).isoformat()
+            date = datetime(*map(int, match.groups("0")), tzinfo=CST)
         except ValueError:
             return None
+        return date.isoformat() if match[4] else date.date().isoformat()
     for fmt in ("%A, %d %B %Y, %I:%M %p", "%A, %d %B %Y, %H:%M",
                 "%d %B %Y, %I:%M %p", "%d %B %Y, %H:%M"):
         try:
-            return datetime.strptime(clean(value), fmt).replace(tzinfo=CST).isoformat()
+            return datetime.strptime(value, fmt).replace(tzinfo=CST).isoformat()
         except ValueError:
             pass
     return None

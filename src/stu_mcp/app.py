@@ -16,6 +16,7 @@ from .clients import detected_clients
 from .connectivity import CAPABILITY as NETWORK_CAPABILITY
 from .credentials import backend_name
 from .features.jw.semesters import semester_matches
+from .features.mystu.adapter import MystuAdapter
 from .features.notices.parser import validate_attachment_page
 from .features.notices.presentation import (
     BODY_PAGE_CHARS,
@@ -46,7 +47,7 @@ from .parsing import text_body
 from .runtime import AppError, Runtime, key_lock
 from .services import service_results
 from .sources import SOURCES
-from .store import Store
+from .store import Store, now
 from .sync import CourseSync
 from .vault import Vault
 from .webvpn import WebVPNConfig, protected_access
@@ -185,8 +186,29 @@ class App:
             result["official"] = False
         elif kind == "notice":
             result["items"] = [notice_preview(item) for item in result["items"]]
+        elif kind == "task":
+            for item in result["items"]:
+                evidence = item.pop("evidence", None)
+                body = item.get("body") or ""
+                if len(body) > 240:
+                    item.update(body=body[:240], body_truncated=True)
+                if evidence or len(body) > 240:
+                    item["next_call"] = {"tool": "get_task_detail", "arguments": {"item_id": item["id"]}}
         result["content_trust"] = "untrusted_source_data"
         return query_guidance(result, kind, sources)
+
+    def task_detail(self, item_id: str, refresh: bool = False) -> dict:
+        item = self.store.get(item_id, current_task=True)
+        if refresh:
+            if item["source"] != "mystu" or not item.get("url"):
+                raise AppError("unsupported_refresh", "此任务请用 refresh_source 刷新来源。", item["source"])
+            with MystuAdapter(self.vault, http_factory=CampusHTTP) as adapter:
+                detail = adapter.assignment(item["url"], item.get("moodle_type"))
+            # An on-demand read never replaces a course snapshot or borrows its old deadline.
+            item = {key: item[key] for key in ("id", "source", "kind", "title", "course", "course_id",
+                    "semester", "url", "moodle_type", "status") if key in item}
+            item.update(body=detail.pop("description"), detail_status="read", collected_at=now(), **detail)
+        return {"ok": True, "cached": not refresh, "item": item, "content_trust": "untrusted_source_data"}
 
     def charging_overview(self, location: str = "", limit: int = 4, offset: int = 0, refresh: bool = True) -> dict:
         return ChargingService(self.store).overview(location, limit, offset, refresh)

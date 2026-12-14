@@ -32,9 +32,9 @@ def tools(payload):
     return [Tool.model_validate(value) for value in payload]
 
 
-def test_committed_contract_has_all_53_unique_public_interfaces():
+def test_committed_contract_has_all_54_unique_public_interfaces():
     baseline = contract()
-    assert len(baseline) == len({tool["name"] for tool in baseline}) == 53
+    assert len(baseline) == len({tool["name"] for tool in baseline}) == 54
     assert runtime.assert_tool_contract(tools(baseline)) == []
 
 
@@ -51,7 +51,7 @@ def test_usability_contract_preserves_existing_calls_outputs_and_annotations():
     historical = json.loads((Path(__file__).parent / "fixtures/mcp-tool-contract-before-agent-usability.json").read_text(encoding="utf-8"))
     before = {tool["name"]: tool for tool in historical["tools"]}
     after = {tool["name"]: tool for tool in contract()}
-    assert before.keys() == after.keys()
+    assert before.keys() | {"get_task_detail"} == after.keys()
     additions = {"get_capabilities": {"source", "compact"}, "get_notice": {"offset", "max_chars"},
                  "set_student_profile": {"clear_fields"}}
     enums = {"audit_campus_network": "location_hint", "diagnose_campus_network": "location_hint",

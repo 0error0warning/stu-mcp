@@ -25,7 +25,7 @@ def _keep_last_mystu_detail(item: dict, old: dict) -> None:
         item.get(key) != old.get(key) for key in ("url", "course_id", "semester")
     ):
         return
-    if not item.get("due_at") and item.get("due_at_status") != "removed" and old.get("due_at"):
+    if not item.get("due_at") and item.get("due_at_status") not in {"removed", "unparsed"} and old.get("due_at"):
         try:
             datetime.fromisoformat(old["due_at"])
         except (ValueError, TypeError):
@@ -246,12 +246,21 @@ class Store:
                 "scan_capped": len(rows) == 5000, "total_count_is_lower_bound": len(rows) == 5000,
                 "freshness": self.freshness()}
 
-    def get(self, item_id: str) -> dict:
+    def get(self, item_id: str, *, current_task: bool = False) -> dict:
         with self.connect() as c:
             row = c.execute("SELECT * FROM records WHERE id=?", (item_id,)).fetchone()
-        if not row:
-            raise AppError("not_cached", "缓存中尚无此记录；这不表示学校没有该事项。")
-        item = self.vault.unprotect(bytes(row["payload"])) if row["private"] else json.loads(row["payload"])
+            if not row:
+                raise AppError("not_cached", "缓存中尚无此记录；这不表示学校没有该事项。")
+            item = self.vault.unprotect(bytes(row["payload"])) if row["private"] else json.loads(row["payload"])
+            if current_task:
+                if item["kind"] != "task":
+                    raise AppError("invalid_task", "请选择作业或测验。")
+                scope = c.execute("SELECT payload FROM course_scopes WHERE source=?", (row["source"],)).fetchone()
+                if scope and not in_scope(item, self.vault.unprotect(bytes(scope["payload"]))):
+                    raise AppError("out_of_scope", "此任务不在当前课程范围，请重新查询任务列表。")
+                override = c.execute("SELECT status FROM task_overrides WHERE id=?", (item_id,)).fetchone()
+                if override:
+                    item["status"] = override["status"]
         _normalize_oa_links(item, bool(row["private"]))
         return item
 

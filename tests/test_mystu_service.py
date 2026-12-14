@@ -221,3 +221,46 @@ def test_detail_loss_keeps_only_same_occurrence_last_known_date(app, session, mo
     refresh("<dl><dt>截止时间</dt><dd>2027-01-23 20:30</dd></dl>")
     state["courses"][0]["attendanceYear"] = 2027
     assert refresh('<div id="intro">说明</div>')["due_at"] is None
+
+
+def test_agent_can_inspect_one_task_and_refresh_it_without_changing_cache(app, session, monkeypatch, synthetic_school):
+    from stu_mcp import collectors
+
+    state, vault, factory = synthetic_school
+    app.vault.save("mystu", session)
+    monkeypatch.setattr(collectors, "mystu", lambda _v, limit: mystu(vault, limit, http_factory=factory))
+    state["detail"][ASSIGNMENT] = '<div id="intro">' + "说明" * 200 + '</div><button>查看文件</button>'
+    app.refresh("mystu")
+    preview = app.query("task", source="mystu")["items"][0]
+    tid = preview["id"]
+    assert preview["next_call"] == {"tool": "get_task_detail", "arguments": {"item_id": tid}}
+    assert len(preview["body"]) == 240 and preview["body_truncated"] and "evidence" not in preview
+    app.store.set_task_status(tid, "done")
+    state["requests"].clear()
+    cached = app.task_detail(tid)
+    assert cached["cached"] and cached["content_trust"] == "untrusted_source_data"
+    assert cached["item"]["status"] == "done" and len(cached["item"]["body"]) == 400
+    assert cached["item"]["evidence"] == {"actions": ["查看文件"]}
+    assert not state["requests"]
+    monkeypatch.setattr("stu_mcp.app.CampusHTTP", factory)
+    monkeypatch.setattr(app.vault, "load", vault.load)
+    state["detail"][ASSIGNMENT] = '<div id="intro">修改后的要求</div>'
+    fresh = app.task_detail(tid, True)
+    assert state["requests"] == [("text", ASSIGNMENT)]
+    assert not fresh["cached"] and fresh["item"]["status"] == "done" and fresh["item"]["body"] == "修改后的要求"
+    assert "evidence" not in fresh["item"] and app.task_detail(tid) == cached
+
+
+def test_ambiguous_detail_disagrees_with_activity_and_last_known_time(app, session, monkeypatch, synthetic_school):
+    from stu_mcp import collectors
+
+    state, vault, factory = synthetic_school
+    app.vault.save("mystu", session)
+    monkeypatch.setattr(collectors, "mystu", lambda _v, limit: mystu(vault, limit, http_factory=factory))
+    state["activities"]["1"][0]["additionalDueDate"] = 1800000000
+    app.refresh("mystu")
+    state["detail"][ASSIGNMENT] = "<dl><dt>截止时间</dt><dd>延期，等待通知</dd></dl>"
+    app.refresh("mystu")
+    item = app.query("task", source="mystu")["items"][0]
+    assert item["due_at"] is None and item["due_at_status"] == "unparsed"
+    assert item["due_at_raw"] == "延期，等待通知" and item["activity_due_at"]

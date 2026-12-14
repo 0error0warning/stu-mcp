@@ -15,57 +15,67 @@ UPLOAD = '<div id="userfiles"><div class="files"><a href="/file.php/1/a.txt">a</
 LOCK = "等待评分，不能再修改"
 
 
-@pytest.mark.parametrize("control", [
-    '<input type="hidden" name="action" value="finalize">',
-    '<input type="submit" name="formarking" value="发送评分请求">',
-    '<button>Send for marking</button>', '<input type="submit" value="编辑文件">',
-])
-def test_finalize_outweighs_status_and_file(control):
+def test_visible_controls_do_not_overwrite_a_school_field():
+    control = ('<input type="hidden" name="action" value="finalize">'
+               '<input type="hidden" name="sesskey" value="private">'
+               '<input type="submit" name="formarking" value="发送评分请求">')
     detail = parse_assignment(INTRO + UPLOAD + LOCK + row("提交状态", "已提交") + control, "assignment")
-    assert detail["school_status"] == "草稿（未提交）"
-    assert detail["submission_status_raw"] == "已提交"
+    assert detail["school_status"] == "已提交"
+    assert detail["evidence"] == {"files": ["a"], "finalize_control": True,
+                                  "actions": ["发送评分请求"], "messages": ["a", LOCK]}
+    assert "private" not in str(detail)
 
 
-def test_introduction_and_navigation_are_not_receipts():
-    sample = '<div class="activity-description">' + row("提交状态", "已提交") + UPLOAD + LOCK + '</div>'
-    assert parse_assignment(sample + "<nav>" + row("提交状态", "已提交") + "</nav>")["school_status"] is None
-    assert parse_assignment(INTRO + UPLOAD)["school_status"] == "文件已上传，待核实"
-    assert parse_assignment(INTRO + UPLOAD + LOCK)["school_status"] == "已提交"
-    assert parse_assignment(INTRO + '<div id="userfiles">还没有提交文件</div>')["school_status"] == "还没有提交文件"
+@pytest.mark.parametrize("note", [LOCK, f"<p>提交后才会出现“{LOCK}”</p>", "<button>编辑文件</button>", ""])
+def test_upload_and_prose_are_evidence_only(note):
+    sample = INTRO + "<nav>" + row("提交状态", "已提交") + "</nav>" + UPLOAD + note
+    detail = parse_assignment(sample, "assignment")
+    assert detail["school_status"] is None and detail["evidence"]["files"] == ["a"]
+    assert detail["evidence"].get("actions", []) == (["编辑文件"] if "button" in note else [])
 
 
-def test_group_upload_requires_unique_membership():
-    account = '<nav><div class="logininfo"><a href="/user/view.php?id=1">甲</a></div></nav>'
-    group = ('<table class="groupmanagementtable"><tr><td>团队成员<span>甲</span></td></tr>'
-             '<tr><td>提交的作业<div class="files"><a href="/a/mod_assignment/b">甲</a></div></td></tr></table>')
-    for html in (group, account + group * 2, account + group.replace("<span>甲", "<span>乙")):
-        assert parse_assignment(html + LOCK, "assignment")["school_status"] is None
-    assert parse_assignment(account + group + LOCK, "assignment")["school_status"] == "已提交"
+def test_group_files_are_not_personal_receipts_or_member_lists():
+    group = ('<table class="groupmanagementtable"><tr><td>团队成员<span>不公开姓名</span></td></tr>'
+             '<tr><td>提交的作业<div class="files"><a href="/a/mod_assignment/b">报告</a></div></td></tr></table>')
+    detail = parse_assignment(group + LOCK, "assignment")
+    assert detail["school_status"] is None and detail["evidence"] == {"group_files": ["报告"]}
 
 
-@pytest.mark.parametrize("raw,normalized", [("已提交请评分", "已提交"), ("没有尝试", "未提交"),
-                                            ("Submitted for grading", "已提交"), ("No attempt", "未提交")])
-def test_submission_completion_and_dates_are_independent(raw, normalized):
+@pytest.mark.parametrize("raw", ["已提交请评分", "没有尝试", "Submitted for grading", "草稿已撤销", "No attempt"])
+def test_submission_completion_and_dates_are_independent(raw):
     html = (row("作业状态", raw) + row("完成状态", "已完成") + row("截止时间", "2026年12月20日 23:59")
             + row("关闭时间", "2026-12-22 23:59"))
     detail = parse_assignment(html, "assign")
-    assert detail["school_status"] == normalized and detail["completion_status"] == "已完成"
+    assert detail["school_status"] == raw and detail["completion_status"] == "已完成"
     assert detail["due_at"].startswith("2026-12-20") and detail["closes_at"].startswith("2026-12-22")
     with pytest.raises(AppError):
         parse_assignment(html + row("提交状态", "未提交"), "assign")
 
 
-def test_quiz_same_attempt_and_closed_time():
+def test_renamed_status_field_is_available_without_guessing_its_meaning():
+    detail = parse_assignment('<div class="submissionstatustable">' + row("递交状态", "已收取") + '</div>', "assign")
+    assert detail["school_status"] is None
+    assert detail["evidence"]["other_fields"] == [{"label": "递交状态", "value": "已收取"}]
+
+
+def test_quiz_preserves_attempts_separately_from_closing_time():
     def attempt(state, text):
         return f'<tr><td>{state}<span class="statedetails">{text}</span></td></tr>'
-    start = '<table class="quizattemptsummary">'
-    html = start + attempt("已结束", "未提交") + attempt("进行中", "已提交") + "</table>"
-    assert parse_assignment(html, "quiz")["school_status"] is None
-    done = start + attempt("Finished", "Submitted on Monday") + "</table>"
-    detail = parse_assignment(done + row("结束时间", "2026年12月27日 20:00"), "quiz")
-    assert detail["school_status"] == "已提交" and detail["due_at_source"] == "close_time"
+    html = ('<table class="quizattemptsummary">' + attempt("已结束", "未提交")
+            + attempt("Finished", "Submitted on Monday") + "</table>")
+    detail = parse_assignment(html + row("结束时间", "2026年12月27日 20:00"), "quiz")
+    assert detail["school_status"] is None and detail["due_at_source"] == "close_time"
     assert detail["due_at"] == "2026-12-27T20:00:00+08:00"
-    assert parse_assignment(done, "assign")["school_status"] is None
+    assert detail["evidence"]["attempts"] == ["已结束 未提交", "Finished Submitted on Monday"]
+    assert "evidence" not in parse_assignment(html, "assign")
+
+
+@pytest.mark.parametrize("value", ["2026年12月15日（原截止日期为2026年12月10日 16:00）",
+                                   "2026-12-15 16:00 已延期", "2026年2月30日", "2026-12-15 25:70"])
+def test_ambiguous_deadline_keeps_text_and_never_splices_a_timestamp(value):
+    detail = parse_assignment(row("截止时间", value) + row("关闭时间", "2026-12-22 23:59"), "quiz")
+    assert detail["due_at"] is None and detail["due_at_raw"] == value
+    assert detail["due_at_status"] == "unparsed"
 
 
 def test_elc_stable_labels_do_not_alias_quoted_resource_and_quiz_keeps_type():

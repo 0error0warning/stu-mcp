@@ -40,9 +40,11 @@ ASSIGNMENT_PAGE_SELECTOR = (
     "#page-mod-assignment-view, .path-mod-assignment, #userfiles, table.groupmanagementtable"
 )
 DETAIL_LABELS = {
-    "due_at": r"(?:due date|截止(?:日期|时间)?|到期(?:日期|时间)?)[：:]?",
-    "closes_at": r"(?:closes?|关闭(?:日期|时间)?|结束时间)[：:]?",
-    "opens_at": r"(?:opens?|opened|开放时间|开始时间|允许提交的开始时间)[：:]?",
-    "school_status": r"(?:submission status|提交状态|作业状态)[：:]?",
-    "completion_status": r"(?:completion status|完成状态)[：:]?",
+    "due_at": ("due date", "截止", "截止时间", "截止日期", "到期", "到期时间", "到期日期"),
+    "closes_at": ("close", "closes", "关闭", "关闭时间", "关闭日期", "结束时间"),
+    "opens_at": ("open", "opens", "opened", "开放时间", "开始时间", "允许提交的开始时间"),
+    "school_status": ("submission status", "提交状态", "作业状态"),
+    "completion_status": ("completion status", "完成状态"),
 }
+DETAIL_FIELDS = {label: field for field, labels in DETAIL_LABELS.items() for label in labels}
+NO_DUE_DATE = {"无", "无截止时间", "未设置截止时间", "已取消", "no due date", "none"}

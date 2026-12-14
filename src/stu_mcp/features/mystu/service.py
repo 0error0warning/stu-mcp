@@ -53,21 +53,19 @@ def mystu(vault: Vault, limit: int, *, http_factory=CampusHTTP) -> Collection:
                             detail_state.update({key: value for key, value in detail.items()
                                                  if key not in ("description", "school_status", "due_at")})
                         except AppError as exc:
-                            if exc.code in {"login_expired", "needs_login", "needs_elc_login"}:
-                                exc = AppError("resource_login_required",
-                                               "此活动返回登录页；不能据此判断整个 MySTU 会话失效，请先核对该活动原页面。",
-                                               "mystu", http_status=exc.http_status)
                             detail_state.update(detail_status="unavailable", detail_error=exc.result())
                             result.fail("作业详情", exc, stage="task_detail", course_id=cid, item_id=aid)
                     elif kind == "task" and link:
                         result.limited = True
                         detail_state.update(detail_status="limit_reached")
                     due = detail.get("due_at")
-                    if not due and detail.get("due_at_status") != "removed":
+                    if not due and not detail.get("due_at_status"):
                         due = activity.due_at
                         if due:
                             detail_state["due_at_source"] = "activity"
                     if kind == "task":
+                        if activity.due_at and activity.due_at != due:
+                            detail_state["activity_due_at"] = activity.due_at
                         if due:
                             detail_state["due_at_status"] = "available"
                         elif "due_at_status" not in detail_state:

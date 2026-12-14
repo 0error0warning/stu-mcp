@@ -161,6 +161,9 @@ def test_legacy_records_are_unverified_until_complete_snapshot_and_overrides_sur
     page = app.query("task", source="mystu")
     assert page["unverified_count"] == 1 and titles(app) == {"old-task"}
     assert app.store.get("legacy-task")["title"] == legacy["title"]
+    with pytest.raises(AppError) as error:
+        app.task_detail("legacy-task")
+    assert error.value.code == "out_of_scope"
     tid = item_id("mystu", "task", "1", "old-task")
     app.store.set_task_status(tid, "done")
     app.refresh("mystu")

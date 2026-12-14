@@ -38,6 +38,8 @@ def test_cli_skill_reads_the_same_records_and_updates_only_local_status(app, mon
     code, result = invoke(["task-status", "task-one", "done"], monkeypatch, app, capsys)
     assert code == 0 and result["status"] == "done"
     assert app.store.get("task-one")["school_status"] == "pending"
+    code, result = invoke(["task-detail", "task-one"], monkeypatch, app, capsys)
+    assert code == 0 and result["item"]["school_status"] == "pending" and result["item"]["status"] == "done"
     assert app.store.list(sources=("local",))["items"][0]["status"] == "done"
 
 

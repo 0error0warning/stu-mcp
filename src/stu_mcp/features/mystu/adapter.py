@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 from ...network import CampusHTTP, checked_url
 from ...parsing import CST
+from ...runtime import AppError
 from ...vault import Vault
 from .parser import (
     Activities,
@@ -60,7 +61,17 @@ class MystuAdapter:
 
     def assignment(self, url: str, moodle_type: str | None = None) -> dict:
         self.check_url(url)
-        return parse_assignment(self._http.text(url), moodle_type)
+        page = urlparse(url)
+        if page.hostname != "my.stu.edu.cn" or not page.path.endswith("/view.php"):
+            raise AppError("unsupported_activity", "只读取 MySTU 作业和测验的查看页面。", "mystu")
+        try:
+            return parse_assignment(self._http.text(url), moodle_type)
+        except AppError as exc:
+            if exc.code not in {"login_expired", "needs_login", "needs_elc_login"}:
+                raise
+            raise AppError("resource_login_required",
+                           "此活动返回登录页，请核对该活动原页面，MySTU 整体会话仍待确认。",
+                           "mystu", http_status=exc.http_status) from None
 
     def schedule(self) -> tuple[list[dict], bool]:
         start, end = datetime.now(CST) - timedelta(days=7), datetime.now(CST) + timedelta(days=31)
