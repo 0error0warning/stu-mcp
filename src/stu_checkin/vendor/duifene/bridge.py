@@ -43,9 +43,7 @@ class Bridge:
         self._session = self._build_session(settings)
         self._window: Any = None  # 由 main.py 注入，用于窗口控制（无边框模式）
         self._api = DuifeneApi(self._session, settings, self._limiter)
-        self._push = PushMonitor(
-            settings, self._api, lambda: self._api.cached_user_id, self._log
-        )
+        self._push = PushMonitor(settings, self._api, lambda: self._api.cached_user_id)
         self._resolver = LocationResolver(settings, self._api)
         self._processor = ActivityProcessor(
             settings, self._api, self._push, self._resolver, self._store, self._log

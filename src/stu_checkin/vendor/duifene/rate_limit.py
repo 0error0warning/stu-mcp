@@ -18,7 +18,7 @@ class RateLimiter:
     def __init__(self, settings: Settings, log: LogFn | None = None) -> None:
         """log 在进入静默时告警一次，作为用户可见的倒计时起点。"""
         self._settings = settings
-        self._log = log or (lambda _message: None)
+        self._log = log or (lambda _message, _level: None)
         self._until = 0.0
 
     def remaining(self, now: float | None = None) -> float:
@@ -45,7 +45,7 @@ class RateLimiter:
         self._until = time.time() + self._settings.cooldown_seconds
         self._log(
             f"服务端提示签到过于频繁，已进入静默，"
-            f"{int(self._settings.cooldown_seconds)} 秒后恢复"
+            f"{int(self._settings.cooldown_seconds)} 秒后恢复", "warning"
         )
 
     def is_limit_text(self, text: str) -> bool:

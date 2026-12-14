@@ -85,8 +85,8 @@ class LoginSentinel:
                 continue
             try:
                 self._probe()
-            except Exception as exc:  # noqa: BLE001 - 兜底：单次探测异常不终止
-                self._log(f"登录态探测异常：{exc!s}")
+            except Exception:  # noqa: BLE001 - 兜底：单次探测异常不终止
+                self._log("登录状态暂时无法验证。", "warning")
 
     def _probe(self) -> None:
         """执行一次探测并按结果处置。

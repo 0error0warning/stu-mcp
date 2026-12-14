@@ -7,7 +7,6 @@ from collections.abc import Callable
 from typing import Any
 
 from .api import DuifeneApi
-from .errors import LogFn
 from .settings import Settings
 from .signalr import DuifeneMessageHub
 
@@ -18,8 +17,7 @@ class PushMonitor:
     注册标识是**签到活动 ID**（非用户身份）。回调运行在 WebSocket 读取线程，
     仅做入队，绝不操作 GUI 控件。
 
-    只在推送回调里输出日志：他人签到的 UserID、经纬度与距离。连接协商、
-    握手、重连等通道生命周期信息不记录——它们属实现细节，对用户无价值。
+    推送中的身份和位置不写入日志。
     """
 
     def __init__(
@@ -27,13 +25,11 @@ class PushMonitor:
         settings: Settings,
         api: DuifeneApi,
         own_user_id: Callable[[], str | None],
-        log: LogFn | None = None,
     ) -> None:
         """own_user_id 返回本账号学生 ID，用于滤除自己的推送。"""
         self._settings = settings
         self._api = api
         self._own_user_id = own_user_id
-        self._log = log or (lambda _message: None)
         self._hub: Any = None
         self._activity_id: str | None = None
         self._queue: list[tuple[float, float, float]] = []
@@ -85,11 +81,7 @@ class PushMonitor:
         return self._queue.pop(0) if self._queue else None
 
     def _on_message(self, target: str, args: list[Any]) -> None:
-        """SignalR 推送回调：仅 `showMessage`、非自己、距离达标者入队。
-
-        所有他人签到推送都记一条日志（UserID、经纬度、距离），无论距离是否
-        达标——它是判断「有没有人在签到、教室大概在哪」的直接依据。
-        """
+        """SignalR 推送回调。"""
         if target != "showMessage":
             return
         payload = args[0] if args else ""
@@ -106,10 +98,6 @@ class PushMonitor:
         own = self._own_user_id()
         if user_id and own and user_id == str(own):
             return
-        self._log(
-            f"监听其他用户签到: {user_id} 经度={float(longitude):.6f} "
-            f"纬度={float(latitude):.6f} 距离={distance:.1f} 米"
-        )
         # 只跟随「距离足够小」的点：他人探测点距离极大，会被此判据滤除；
         # 达标点本身即可签到成功，故复用其坐标最省请求。
         if distance > self._settings.ws_follow_distance_m:

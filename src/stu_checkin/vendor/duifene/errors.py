@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import Protocol
 
-LogFn = Callable[[str], None]
+
+class LogFn(Protocol):
+    def __call__(self, text: str, level: str = "info", /) -> None: ...
 
 
 class AuthError(Exception):

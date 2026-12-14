@@ -179,6 +179,7 @@ def test_monitor_submits_once_and_records_successful_queries(controller):
     submissions = [c for c in controller._bridge._session.calls if c[1] == "/_CheckIn/CheckIn.ashx"]
     assert len(submissions) == 1
     assert submissions[0][2]["checkincode"] == "0123"
+    assert any(event["level"] == "success" and "签到成功" in event["text"] for event in view["events"])
 
 
 def test_attended_activity_is_not_resubmitted(controller):
@@ -208,6 +209,8 @@ def test_poll_failure_does_not_look_like_success(controller):
     connect(controller)
     controller.start(["course-a"], 30)
     wait_for(lambda: any("监控异常" in e["text"] for e in controller.snapshot()["events"]))
+    assert any(e["level"] == "error" for e in controller.snapshot()["events"])
+    assert "synthetic outage" not in str(controller.snapshot()["events"])
     controller.pause()
     assert controller.snapshot()["last_read_at"] == 0
 
@@ -703,6 +706,7 @@ def test_uncertain_receipt_does_not_confirm_or_repeat_a_submission(controller, m
     wait_for(lambda: any(item["status"] == "already_signed" for item in controller.results()["items"]))
     controller.pause()
     assert submit.call_count == 1 and controller.snapshot()["last_confirmed_at"] == 0
+    assert any(e["level"] == "warning" and "回执" in e["text"] for e in controller.snapshot()["events"])
 
 
 def test_log_text_does_not_change_evidence_or_login_state(controller):

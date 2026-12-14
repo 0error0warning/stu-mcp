@@ -115,8 +115,8 @@ class CourseMonitor:
                     self._processor.process(activity, course)
                 except MonitorStopped:
                     raise
-                except Exception as exc:
-                    self._log(f"课程: {course.name} 活动处理异常：{exc!s}")
+                except Exception:
+                    self._log(f"课程: {course.name} 活动处理异常，请核对平台记录。", "error")
 
     def _run(self):
         retries: dict[str, float] = {}
@@ -149,7 +149,7 @@ class CourseMonitor:
                     retries.pop(course.course_id, None)
                 except MonitorStopped:
                     break
-                except Exception as exc:
+                except Exception:
                     failures[course.course_id] = failures.get(course.course_id, 0) + 1
                     backoff = min(self._settings.poll_min_s * 2 ** min(failures[course.course_id], 8),
                                   self._settings.error_backoff_max_s)
@@ -157,7 +157,7 @@ class CourseMonitor:
                     with self._lock:
                         self._health[course.course_id]["error"] = "查询失败，正在重试"
                         self._health[course.course_id]["retry_at"] = time.time() + backoff
-                    self._log(f"课程: {course.name} 监控异常：{exc!s}（{int(backoff)} 秒后重试）")
+                    self._log(f"课程: {course.name} 监控异常（{int(backoff)} 秒后重试）", "error")
                 self._stop.wait(random.uniform(self._settings.poll_min_s, self._settings.poll_max_s))
         except MonitorStopped:
             pass

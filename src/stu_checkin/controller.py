@@ -73,8 +73,6 @@ class Controller:
 
             class BrowserBridge(base):
                 def _log(self, text, level="info"):
-                    if str(text).startswith("监听其他用户签到"):
-                        return
                     super()._log(text, level)
                     controller.event(text, level)
 

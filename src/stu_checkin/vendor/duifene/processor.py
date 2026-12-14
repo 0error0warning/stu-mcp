@@ -43,7 +43,7 @@ class ActivityProcessor:
         self._wait_start: dict[str, float] = {}
         # 已出过结果的活动：签到失败不进 ``_handled``，活动会每轮重试；此集合
         # 作为静音开关，令同活动的提交与结果文案只在首轮输出，避免逐轮刷屏。
-        self._result_logged: set[str] = set()
+        self._result_logged: dict[str, str] = {}
 
     def reset(self) -> None:
         """清空跨轮次状态。"""
@@ -58,16 +58,14 @@ class ActivityProcessor:
             return
         self._log_course(course, message)
 
-    def _log_result(self, activity_id: str, course: Course, message: str) -> None:
-        """输出签到结果文案，并把该活动标记为已出结果（后续静默）。"""
-        if activity_id in self._result_logged:
-            return
-        self._result_logged.add(activity_id)
-        self._log_course(course, message)
+    def _log_result(self, activity_id: str, course: Course, message: str, level: str = "warning") -> None:
+        """同一结果只提示一次，后续结果改变时仍然通知。"""
+        if self._result_logged.get(activity_id) != level:
+            self._result_logged[activity_id] = level
+            self._log_course(course, message, level)
 
-    def _log_course(self, course: Course, message: str) -> None:
-        """带课程前缀的日志——多门课共用同一面板，前缀使记录可归属到课程。"""
-        self._log(f"课程: {course.name} {message}")
+    def _log_course(self, course: Course, message: str, level: str = "info") -> None:
+        self._log(f"课程: {course.name} {message}", level)
 
     def process(self, activity: CheckInActivity, course: Course) -> Outcome:
         """处理一条活动，返回处理结果。"""
@@ -97,7 +95,7 @@ class ActivityProcessor:
             return Outcome.SKIPPED
         if self._api.limiter.is_blocking():
             left = int(self._api.limiter.remaining())
-            self._log_course(course, f"限流中，{left} 秒后恢复")
+            self._log_course(course, f"限流中，{left} 秒后恢复", "warning")
             return Outcome.DEFERRED
         gate = self._headcount_gate(activity, age, course)
         if gate is not None:
@@ -150,7 +148,7 @@ class ActivityProcessor:
                 )
                 return Outcome.SKIPPED
         except RateLimited as exc:
-            self._log_course(course, f"活动 {activity.id} {exc!s}")
+            self._log_course(course, f"活动 {activity.id} {exc!s}", "warning")
             return Outcome.DEFERRED
         # An ambiguous receipt is not a reason to repeat a write on every poll.
         if outcome in {Outcome.SIGNED, Outcome.UNCONFIRMED, Outcome.ERROR}:
@@ -263,10 +261,10 @@ class ActivityProcessor:
             self._log_result(activity_id, course, "未收到有效回执，请在平台核对")
             return Outcome.ERROR
         if self._is_signed(message):
-            self._log_result(activity_id, course, "签到成功")
+            self._log_result(activity_id, course, "签到成功", "success")
             return Outcome.SIGNED
         if isinstance(message, str) and message.strip().rstrip("！!。") == "签到失败":
-            self._log_result(activity_id, course, "签到失败")
+            self._log_result(activity_id, course, "签到失败", "error")
             return Outcome.FAILED
         self._log_result(activity_id, course, "签到回执无法确认，请在平台核对")
         return Outcome.UNCONFIRMED
