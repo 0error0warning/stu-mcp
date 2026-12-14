@@ -309,3 +309,46 @@ def test_oa_preserves_grouped_table_rows_and_nested_article_headings():
             "<blockquote><footer>引文出处</footer></blockquote></section></article>")
     assert parse_oa_article(html, OA)["body"].splitlines() == [
         "提交要求", "时间 | 地点", "周一 上午 | 教室", "引文出处"]
+
+
+@pytest.mark.parametrize("meta,expected", [
+    ('<span class="homeNewsListDate">2026-12-10</span>', "2026-12-10"),
+    ('<span class="homeNewsListDate">2026-02-31</span>', None),
+    ('<span class="homeNewsListDate">2026-12-10</span>' * 2, None),
+    ("", None),
+])
+def test_student_affairs_list_separates_title_and_date_inside_the_same_link(meta, expected):
+    page = ('<li class="clearfix"><span class="homeNewsListType">公告</span>'
+            '<a href="News.aspx?ID=123"><span class="homeNewsListTitle ellipsis">'
+            '关于 2026-12-20 举行活动的通知</span>' + meta + '</a></li>')
+    result = parse_public(page, "https://xsc.stu.edu.cn/NoticeList.aspx?NewsTypeID=3", "学生通知", 2)
+    assert result[0]["title"] == "关于 2026-12-20 举行活动的通知"
+    assert result[0]["published_at"] == expected
+
+
+def test_shared_page_wrapper_does_not_lend_its_date_to_multiple_articles():
+    page = ('<div><a href="/info/1001/2001.htm">合成通知甲</a>'
+            '<a href="/info/1001/2002.htm">合成通知乙</a><span>2026-12-10</span></div>')
+    assert [r["published_at"] for r in parse_public(page, PUBLIC, "学校要闻", 3)] == [None, None]
+
+
+def test_homepage_uses_the_listing_region_and_keeps_the_date_outside_the_title():
+    html = ('<section class="n_news"><div class="fl01">'
+            '<a href="/info/1001/2001.htm" title="合成活动甲">合成活动甲与介绍</a></div>'
+            '<div class="fl02"><a href="/info/1001/2001.htm" title="合成活动甲">'
+            '<div class="time">2026-12-10</div></a>'
+            '<a href="/info/1001/2002.htm" title="公示">公示</a></div></section>'
+            '<div class="footer"><a href="/info/1001/3000.htm">合成页脚链接</a></div>')
+    results = parse_public(html, PUBLIC, "学校要闻", 5)
+    assert [r["title"] for r in results] == ["合成活动甲", "公示"]
+    assert results[0]["listing_date"] == "2026-12-10"
+    assert results[0]["published_at"] is None
+    assert parse_public(html, PUBLIC, "学校要闻", 1) == results[:1]
+
+
+def test_conflicting_dates_on_duplicate_featured_links_stay_unknown():
+    item = '<a href="/info/1001/2001.htm" title="活动"><div class="time">2026-12-{}</div></a>'
+    rows = parse_public('<section class="n_news">' + item.format(10) + item.format(11) + '</section>',
+                        PUBLIC, "活动预告", 1)
+    assert len(rows) == 1 and not rows[0].get("listing_date") and not rows[0]["published_at"]
+    assert rows[0]["conflicting_listing_dates"] == ["2026-12-10", "2026-12-11"]

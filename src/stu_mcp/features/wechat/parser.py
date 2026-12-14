@@ -38,6 +38,8 @@ def _check_interstitial(soup) -> None:
         raise AppError("captcha_required", "来源要求人工验证，请在原文页面检查。", "wechat")
     if gate:
         prompt = gate.select_one(".weui-msg__title, h1, h2") or gate
+    elif soup.select_one("#activity-name, #js_content"):
+        return
     else:
         prompt = soup.select_one("h1, h2") or soup.select_one("title") or soup
     message = clean(prompt.get_text(" ", strip=True)).rstrip("。！!")

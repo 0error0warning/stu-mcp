@@ -6,6 +6,8 @@
 2. 结果为空时读取 `empty_reason` 与 `next_calls`，区分尚未刷新、缺少配置、缓存不可读或已查范围内无匹配；多来源查询优先使用免登录或已配置来源。
 3. 需要更新时用 `refresh_source(source=..., limit=...)`（支持 `public`/`oa`/`jw`/`mystu`/`yuketang`，1–100 条/课程）。来源仍受原站页数和请求预算限制，按 `coverage`、`limited` 与 `errors` 报告实际范围。
 
+官网 `listing_date` 是列表日期。只有明确的 `published_at` 才作为发布时间。遇到 `conflicting_listing_dates` 时说明不同入口给出的日期有冲突。
+
 ## 正文与附件读取
 
 - 调用 `get_notice(item_id=..., refresh=..., offset=0, max_chars=8000)`，其中 `item_id` 必须来自已有通知结果，不接受任意网址。

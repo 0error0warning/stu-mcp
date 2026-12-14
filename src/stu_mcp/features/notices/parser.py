@@ -35,8 +35,8 @@ def _changed(source: str, message: str) -> AppError:
 def _url(base: str, value: object, *, hosts: frozenset[str] | None = None) -> str | None:
     if not str(value or "").strip() or str(value).lstrip().startswith("#"):
         return None
-    candidate = urljoin(base, str(value or ""))
     try:
+        candidate = urljoin(base, str(value or ""))
         parsed = urlparse(candidate)
         if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password
                 or parsed.port not in {None, 80, 443} or hosts is not None and parsed.hostname not in hosts
@@ -47,34 +47,63 @@ def _url(base: str, value: object, *, hosts: frozenset[str] | None = None) -> st
     return candidate
 
 
+def _listing_fields(link: Tag, host: str | None) -> tuple[str, str | None]:
+    if host == "xsc.stu.edu.cn":
+        titles = link.select(".homeNewsListTitle")
+        dates = link.select(".homeNewsListDate")
+        if titles or dates:
+            if len(titles) != 1:
+                raise _changed("public", "学生处通知缺少唯一标题。")
+            title = clean(titles[0].get_text(" "))
+            return title, published(dates[0].get_text()) if len(dates) == 1 else None
+
+    title = clean(link.get("title") or link.get_text(" ", strip=True))
+    # A date in the title or a container shared by several links has no reliable owner.
+    row = link.find_parent(["li", "tr"]) or link.parent
+    if len(row.find_all("a", href=True, limit=2)) > 1:
+        return title, None
+    metadata = " ".join(t for t in row.strings if not t.find_parent("a"))
+    return title, published(metadata)
+
+
 def parse_public(html: str, base: str, category: str, limit: int) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
     if urlparse(base).hostname == XTW_HOST:
         return _parse_xtw_listing(soup, base, category, limit)
-    records, seen = [], set()
-    for link in soup.select("a[href]"):
+    listing = soup.select_one("section.n_news, section.n_tu_news")
+    records, dates = {}, {}
+    for link in (listing or soup).select("a[href]"):
+        if link.find_parent(["header", "footer", "nav"]):
+            continue
         url = _url(base, link["href"], hosts=PUBLIC_HOSTS)
         if url is None:
             continue
-        path = urlparse(url).path.lower()
+        parsed = urlparse(url)
+        path = parsed.path.lower()
         if not ("/info/" in path or re.search(r"/(?:news|activity|notice)(?:detail|view)?\.aspx$", path, re.I)):
             continue
-        title = clean(link.get("title") or link.get_text(" ", strip=True))
-        if len(title) < 3 or title.lower() in {"more", "更多", "查看详情", "了解更多"} or url in seen:
-            continue
-        parent = link.find_parent("li") or link.parent
-        # Article titles can contain event dates. Only use separate listing metadata.
-        date_text = " ".join(t for t in parent.find_all(string=True)
-                             if not t.find_parent(["a", "script", "style"]))
-        records.append({"id": item_id("public", "notice", url), "kind": "notice", "title": title,
-                        "url": url, "category": category,
-                        "published_at": published(date_text)})
-        seen.add(url)
-        if len(records) >= limit:
-            break
+        if url not in records:
+            if len(records) >= limit:
+                continue
+            title, publication = _listing_fields(link, parsed.hostname)
+            if not title:
+                continue
+            records[url] = {"id": item_id("public", "notice", url), "kind": "notice", "title": title,
+                            "url": url, "category": category, "published_at": publication}
+        # Featured links can precede their dated list entry. Keep the date
+        # separate because the event preview has no publication label.
+        if listing:
+            for node in link.select(".time"):
+                if value := published(node.get_text()):
+                    dates.setdefault(url, set()).add(value)
+    for url, values in dates.items():
+        if len(values) == 1:
+            records[url]["listing_date"] = next(iter(values))
+        else:
+            records[url]["conflicting_listing_dates"] = sorted(values)
     if not records:
         raise _changed("public", "此公开栏目未找到预期文章链接。")
-    return records
+    return list(records.values())
 
 
 def _xtw_date(value: str) -> str:

@@ -37,6 +37,8 @@ MySTU 详情的 `evidence` 按区域列出文件名、操作、页面提示、�
 
 ## 从搜索读到正文
 
+官网的 `listing_date` 来自列表单独标出的时间，可能是活动日期。`published_at` 为空时请保留未知，不能把标题中的时刻当作发文时间。若有 `conflicting_listing_dates`，请向用户说明日期不一致并核对原页面。
+
 `search_notices` 只搜本地缓存，正文预览最多1200字符。每条结果的 `detail_call` 给出读取方式；`body_truncated=true` 表示预览没有包含全部正文。预览截断不影响全文检索，也不修改已保存的全文。
 
 `get_notice` 默认读缓存。`status="metadata_only"`、`detail_available=false` 表示目前只有列表记录，尚未取得正文和附件列表；按返回的 `next_call` 继续。官网、学生处、校团委及 OA 的详情使用 `get_notice(refresh=true)`；雨课堂公告随 `refresh_source(source="yuketang")` 刷新。
