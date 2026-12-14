@@ -215,9 +215,9 @@ def parse_activities(payload: dict) -> Activities:
 
 
 def parse_elc(html: str, base: str) -> list[dict]:
-    if is_login(html):
-        raise AppError("needs_elc_login", "ELC 会话需要重新登录；请在 MCP 宿主终端运行 stu-mcp login mystu。", "mystu")
     soup = BeautifulSoup(html, "html.parser")
+    if is_login(soup):
+        raise AppError("needs_elc_login", "ELC 会话需要重新登录；请在 MCP 宿主终端运行 stu-mcp login mystu。", "mystu")
     if len(soup.select(COURSE_CONTENT_SELECTOR)) != 1:
         raise schema_error("ELC 未返回唯一可识别的课程内容。")
     records, seen = [], set()
@@ -262,40 +262,62 @@ def _detail_rows(scope):
 
 
 def _evidence(scope, kind: str | None) -> dict:
-    """Return visible, scoped observations. No form payloads or file URLs."""
+    """Collect bounded page observations, without form data, member lists or file URLs."""
     evidence = {}
-    if kind in (None, "assignment", "assign"):
-        for key, selector in (("files", "#userfiles .files a, .submissionstatustable .fileuploadsubmission a"),
-                              ("group_files", "table.groupmanagementtable .files a")):
-            files = [clean(a.get_text(" "))[:200] for a in scope.select(selector, limit=20)]
-            if files:
-                evidence[key] = files
+
+    def collect(key, values, width=500):
+        texts = []
+        for value in values:
+            text = clean(value)
+            if not text:
+                continue
+            if len(texts) == 20:
+                evidence["truncated"] = True
+                break
+            if len(text) > width:
+                evidence["truncated"] = True
+            texts.append(text[:width])
+        if texts:
+            evidence[key] = texts
+
+    groups = scope.select("table.groupmanagementtable")
+    assignment = kind in (None, "assignment", "assign")
+    if assignment and len(groups) == 1:
+        collect("group_files", (a.get_text(" ") for a in groups[0].select(".files a")), 200)
+    elif assignment and groups:
+        evidence["group_files_ambiguous"] = True
+    for group in groups:
+        group.decompose()
+
+    messages = []
+    if assignment:
+        files = scope.select("#userfiles .files a, .submissionstatustable .fileuploadsubmission a")
+        collect("files", (a.get_text(" ") for a in files), 200)
         if scope.select_one("input[name=action][value=finalize], [name=formarking]"):
             evidence["finalize_control"] = True
+        upload = scope.select_one("#userfiles")
+        if upload:
+            for node in upload.select(".files"):
+                node.decompose()
+            messages.append(upload.get_text(" "))
+            # Older Moodle may append a note directly after the upload container.
+            if type(upload.next_sibling) is NavigableString:
+                messages.append(upload.next_sibling)
     if kind in (None, "quiz"):
-        attempts = [clean(cell.get_text(" "))[:500] for cell in
-                    scope.select("table.quizattemptsummary td:has(.statedetails)", limit=20)]
-        if attempts:
-            evidence["attempts"] = attempts
-    buttons = scope.select("button, input[type=submit], input[type=button]", limit=20)
-    actions = [clean(b.get_text(" ") if b.name == "button" else b.get("value"))[:150] for b in buttons]
-    if any(actions):
-        evidence["actions"] = [a for a in actions if a]
-    messages = [clean(node.get_text(" "))[:500] for node in
-                scope.select("#userfiles, .notifymessage, .notifyproblem, .quizinfo, [role=status]", limit=10)]
-    # Older Moodle puts its own note immediately after the upload container.
-    upload = scope.select_one("#userfiles")
-    if upload and type(upload.next_sibling) is NavigableString:
-        messages.append(clean(upload.next_sibling)[:500])
-    if any(messages):
-        evidence["messages"] = [m for m in messages if m]
+        cells = scope.select("table.quizattemptsummary td:has(.statedetails)")
+        collect("attempts", (cell.get_text(" ") for cell in cells))
+    buttons = scope.select("button, input[type=submit], input[type=button]")
+    collect("actions", (b.get_text(" ") if b.name == "button" else b.get("value") for b in buttons), 150)
+    messages.extend(node.get_text(" ") for node in
+                    scope.select(".notifymessage, .notifyproblem, .quizinfo, [role=status]", limit=21))
+    collect("messages", messages)
     return evidence
 
 
 def parse_assignment(html: str, moodle_type: str | None = None) -> dict:
-    if is_login(html):
-        raise AppError("needs_elc_login", "作业详情需要学校页面登录。", "mystu")
     soup = BeautifulSoup(html, "html.parser")
+    if is_login(soup):
+        raise AppError("needs_elc_login", "作业详情需要学校页面登录。", "mystu")
     for node in soup.select("nav, aside, header, footer, .logininfo, .breadcrumb, .block_navigation, "
                             "script, style, template, noscript, [hidden], [aria-hidden=true]"):
         node.decompose()
@@ -311,17 +333,23 @@ def parse_assignment(html: str, moodle_type: str | None = None) -> dict:
     description = readable_text(intro) if intro else ""
     if intro is not None:
         intro.decompose()
+    evidence = _evidence(scope, moodle_type)
     fields, extra = {}, []
     for key, cell in _detail_rows(scope):
         label, value = clean(key.get_text(" ")), clean(cell.get_text(" "))
         field = DETAIL_FIELDS.get(label.casefold().rstrip(":：").strip())
         if not field:
-            if len(extra) < 20 and label and key.find_parent(class_="submissionstatustable"):
-                extra.append({"label": label[:80], "value": value[:500]})
+            if label and key.find_parent(class_="submissionstatustable"):
+                if len(extra) >= 20 or len(label) > 80 or len(value) > 500:
+                    evidence["truncated"] = True
+                if len(extra) < 20:
+                    extra.append({"label": label[:80], "value": value[:500]})
             continue
         if field in fields:
             raise schema_error("ELC 作业详情的关键字段重复，无法确认实际内容。")
-        fields[field] = value
+        if len(value) > 500:
+            evidence["truncated"] = True
+        fields[field] = value[:500]
     if not recognized_page and not fields:
         raise schema_error("ELC 未返回可识别的作业详情；未把错误页面当作已读取。")
     result = {"school_status": fields.get("school_status"), "description": description[:6000]}
@@ -329,7 +357,6 @@ def parse_assignment(html: str, moodle_type: str | None = None) -> dict:
         result["description_truncated"] = True
     if fields.get("completion_status"):
         result["completion_status"] = fields["completion_status"]
-    evidence = _evidence(scope, moodle_type)
     if extra:
         evidence["other_fields"] = extra
     if evidence:
@@ -338,7 +365,7 @@ def parse_assignment(html: str, moodle_type: str | None = None) -> dict:
         if field == "due_at" or fields.get(field):
             result[field] = parse_date(fields.get(field))
             if fields.get(field):
-                result[field + "_raw"] = fields[field][:500]
+                result[field + "_raw"] = fields[field]
     if result["due_at"]:
         result["due_at_source"] = "due_date"
     elif fields.get("due_at"):

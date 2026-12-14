@@ -39,44 +39,36 @@ def mystu(vault: Vault, limit: int, *, http_factory=CampusHTTP) -> Collection:
                 result.limited |= not activities.complete
                 for activity in activities.items:
                     link, kind = activity.url, activity.kind
-                    detail = {}
                     aid = item_id("mystu", kind, cid, activity.inline_id or link or activity.title)
-                    detail_state = {"detail_status": "not_read"} if kind == "task" else {}
+                    detail = {"detail_status": "not_read"} if kind == "task" else {}
                     if activity.moodle_type:
-                        detail_state["moodle_type"] = activity.moodle_type
+                        detail["moodle_type"] = activity.moodle_type
                     adapter.check_url(link)
                     if kind == "task" and link and detail_count < DETAIL_LIMIT:
                         detail_count += 1
                         try:
-                            detail = adapter.assignment(link, activity.moodle_type)
-                            detail_state.update(detail_status="read")
-                            detail_state.update({key: value for key, value in detail.items()
-                                                 if key not in ("description", "school_status", "due_at")})
+                            detail.update(adapter.assignment(link, activity.moodle_type), detail_status="read")
                         except AppError as exc:
-                            detail_state.update(detail_status="unavailable", detail_error=exc.result())
+                            detail.update(detail_status="unavailable", detail_error=exc.result())
                             result.fail("作业详情", exc, stage="task_detail", course_id=cid, item_id=aid)
                     elif kind == "task" and link:
                         result.limited = True
-                        detail_state.update(detail_status="limit_reached")
-                    due = detail.get("due_at")
-                    if not due and not detail.get("due_at_status"):
-                        due = activity.due_at
-                        if due:
-                            detail_state["due_at_source"] = "activity"
+                        detail.update(detail_status="limit_reached")
+                    if not detail.get("due_at") and not detail.get("due_at_status") and activity.due_at:
+                        detail.update(due_at=activity.due_at, due_at_source="activity")
                     if kind == "task":
-                        if activity.due_at and activity.due_at != due:
-                            detail_state["activity_due_at"] = activity.due_at
-                        if due:
-                            detail_state["due_at_status"] = "available"
-                        elif "due_at_status" not in detail_state:
-                            status = detail_state["detail_status"]
-                            detail_state["due_at_status"] = ("not_found_in_detail" if status == "read"
-                                                             else "detail_" + status)
-                    result.items.append({"id": aid, "kind": kind, **detail_state, "title": activity.title,
-                                         "course": name, **provenance, "url": link or None,
-                                         "category": activity.category, "due_at": due,
-                                         "school_status": detail.get("school_status"), "status": "todo",
-                                         "body": detail.get("description") or activity.description})
+                        if activity.due_at and activity.due_at != detail.get("due_at"):
+                            detail["activity_due_at"] = activity.due_at
+                        if detail.get("due_at"):
+                            detail["due_at_status"] = "available"
+                        elif "due_at_status" not in detail:
+                            status = detail["detail_status"]
+                            detail["due_at_status"] = "not_found_in_detail" if status == "read" else "detail_" + status
+                    body = detail.pop("description", None) or activity.description
+                    result.items.append({"id": aid, "kind": kind, "title": activity.title, "course": name,
+                                         **provenance, "url": link or None, "category": activity.category,
+                                         "status": "todo", "body": body, "due_at": None, "school_status": None,
+                                         **detail})
                 if inventory.complete and activities.complete:
                     result.sync.complete_courses.add(cid)
             except AppError as exc:

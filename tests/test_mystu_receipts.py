@@ -22,7 +22,7 @@ def test_visible_controls_do_not_overwrite_a_school_field():
     detail = parse_assignment(INTRO + UPLOAD + LOCK + row("提交状态", "已提交") + control, "assignment")
     assert detail["school_status"] == "已提交"
     assert detail["evidence"] == {"files": ["a"], "finalize_control": True,
-                                  "actions": ["发送评分请求"], "messages": ["a", LOCK]}
+                                  "actions": ["发送评分请求"], "messages": [LOCK]}
     assert "private" not in str(detail)
 
 
@@ -91,3 +91,18 @@ def test_elc_stable_labels_do_not_alias_quoted_resource_and_quiz_keeps_type():
 def test_unparseable_date_is_not_available():
     result = parse_assignment(row("截止时间", "待定"))
     assert result["due_at"] is None and result["due_at_status"] == "unparsed"
+
+
+def test_ambiguous_group_tables_are_not_merged_or_reported_as_individual_files():
+    group = ('<table class="groupmanagementtable"><tr><td><button>队员姓名</button>'
+             '<div class="files"><a href="/file">组文件</a></div></td></tr></table>')
+    result = parse_assignment(group * 2 + UPLOAD, "assignment")
+    assert result["evidence"] == {"files": ["a"], "group_files_ambiguous": True}
+
+
+def test_evidence_limits_are_visible_to_the_agent():
+    files = '<div id="userfiles"><div class="files">' + '<a href="/file">样例</a>' * 21 + '</div></div>'
+    evidence = parse_assignment(files, "assignment")["evidence"]
+    assert evidence == {"files": ["样例"] * 20, "truncated": True}
+    evidence = parse_assignment(INTRO + '<button>' + '长' * 200 + '</button>', "assign")["evidence"]
+    assert evidence == {"actions": ["长" * 150], "truncated": True}

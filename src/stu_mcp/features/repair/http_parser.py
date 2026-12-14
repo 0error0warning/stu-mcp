@@ -166,6 +166,8 @@ def payload(form: Tag, event: str) -> dict[str, list[str]]:
 
 def list_snapshot(markup: str) -> dict:
     soup = document(markup)
+    for node in soup.select("nav, aside, footer, script, style, template, [hidden]"):
+        node.decompose()
     ids = ("tb_AppBill_ID", "tb_AppBill_Title", "tb_Appbill_from_Date", "tb_Appbill_to_Date")
     clear = True
     for key in ids:
@@ -177,7 +179,7 @@ def list_snapshot(markup: str) -> dict:
     grids = soup.select("#DataGrid1")
     labels = {node.get_text(strip=True) for node in soup.select("h1,h2,h3,span,p,td,div,font")
               if not node.find(["table", "input", "select"]) and not node.find_parent(id="DataGrid1")
-              and not node.find_parent(["nav", "aside", "footer"]) and node.get("id") != "DataGrid1"}
+              and node.get("id") != "DataGrid1"}
     empty = bool(labels.intersection({"没有任何数据", "没有任何数据!", "没有任何数据！"}))
     rows = []
     if len(grids) == 1 and grids[0].name == "table":

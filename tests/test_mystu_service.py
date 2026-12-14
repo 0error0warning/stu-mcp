@@ -264,3 +264,14 @@ def test_ambiguous_detail_disagrees_with_activity_and_last_known_time(app, sessi
     item = app.query("task", source="mystu")["items"][0]
     assert item["due_at"] is None and item["due_at_status"] == "unparsed"
     assert item["due_at_raw"] == "延期，等待通知" and item["activity_due_at"]
+
+
+@pytest.mark.parametrize("path", ["/mod/resource/view.php?id=11", "/profile/view.php?id=11",
+                                  "/mod/quiz/view.php?id=11&action=start", "/mod/assign/view.php?id=11&id=12"])
+def test_non_task_or_action_urls_are_never_fetched(synthetic_school, path):
+    from stu_mcp.features.mystu.adapter import MystuAdapter
+
+    state, vault, factory = synthetic_school
+    with MystuAdapter(vault, http_factory=factory) as adapter, pytest.raises(AppError) as error:
+        adapter.assignment("https://my.stu.edu.cn" + path, "assignment")
+    assert error.value.code == "unsupported_activity" and not state["requests"]

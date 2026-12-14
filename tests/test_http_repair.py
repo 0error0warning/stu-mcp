@@ -276,4 +276,6 @@ def test_repair_heading_is_not_inferred_from_help_or_a_grid_cell():
     assert not list_snapshot("<p>请进入我的报修单据列表查看</p>")["heading"]
     assert not list_snapshot("<nav><span>我的报修单据列表</span></nav>")["heading"]
     assert not list_snapshot('<table id="DataGrid1"><tr><td>我的报修单据列表</td></tr></table>')["heading"]
+    assert not list_snapshot("<div><nav><span>我的报修单据列表</span></nav></div>")["heading"]
+    assert not list_snapshot("<div><footer>没有任何数据</footer></div>")["empty"]
     assert list_snapshot("<h1>我的报修单据列表</h1>")["heading"]

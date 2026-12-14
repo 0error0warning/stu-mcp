@@ -25,6 +25,7 @@ from .schema import (
     COURSES_URL,
     ELC_COURSE_PATH,
     SCHEDULE_URL,
+    TASK_CATEGORIES,
     VALIDATE_URL,
 )
 
@@ -62,7 +63,12 @@ class MystuAdapter:
     def assignment(self, url: str, moodle_type: str | None = None) -> dict:
         self.check_url(url)
         page = urlparse(url)
-        if page.hostname != "my.stu.edu.cn" or not page.path.endswith("/view.php"):
+        module = page.path.partition("/mod/")[2].partition("/")[0]
+        query = parse_qs(page.query, keep_blank_values=True)
+        ids = query.get("id", [])
+        if (page.hostname != "my.stu.edu.cn" or module not in TASK_CATEGORIES or page.params
+                or not page.path.endswith(f"/mod/{module}/view.php")
+                or set(query) != {"id"} or len(ids) != 1 or not ids[0].isascii() or not ids[0].isdigit()):
             raise AppError("unsupported_activity", "只读取 MySTU 作业和测验的查看页面。", "mystu")
         try:
             return parse_assignment(self._http.text(url), moodle_type)
