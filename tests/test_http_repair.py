@@ -268,3 +268,12 @@ def test_http_service_requires_confirmed_review_and_deduplicates(school):
         assert len([post for post in school.posts if post["__EVENTTARGET"] == ["btn_OK"]]) == 1
     finally:
         current.flow.client.close()
+
+
+def test_repair_heading_is_not_inferred_from_help_or_a_grid_cell():
+    from stu_mcp.features.repair.http_parser import list_snapshot
+
+    assert not list_snapshot("<p>请进入我的报修单据列表查看</p>")["heading"]
+    assert not list_snapshot("<nav><span>我的报修单据列表</span></nav>")["heading"]
+    assert not list_snapshot('<table id="DataGrid1"><tr><td>我的报修单据列表</td></tr></table>')["heading"]
+    assert list_snapshot("<h1>我的报修单据列表</h1>")["heading"]

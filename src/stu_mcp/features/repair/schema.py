@@ -74,18 +74,18 @@ PAGE_PROBLEM_SCRIPT = """body => {
 }"""
 LIST_SCRIPT = """body => {
   const problem = (""" + PAGE_PROBLEM_SCRIPT + """)(body);
-  const text = body.innerText;
+  const labels = Array.from(body.querySelectorAll('h1,h2,h3,span,p,td,div,font'))
+    .filter(el => !el.closest('#DataGrid1,nav,aside,footer') && !el.querySelector('table,input,select'))
+    .map(el => el.innerText.trim());
   const ids = ['tb_AppBill_ID','tb_AppBill_Title','tb_Appbill_from_Date','tb_Appbill_to_Date'];
   const filtersClear = ids.every(id => body.querySelectorAll('#'+id).length === 1 &&
     body.querySelector('#'+id).value === '') &&
     body.querySelectorAll('#ddl_Appbill_Status').length === 1 &&
     body.querySelector('#ddl_Appbill_Status')?.selectedOptions[0]?.textContent.trim() === '全部';
   const grids = body.querySelectorAll('#DataGrid1'), grid = grids[0];
-  const empty = Array.from(body.querySelectorAll('span,p,td,div')).some(el =>
-    !el.querySelector('table,input,select') && !el.closest('#DataGrid1') &&
-    /^没有任何数据[!！]?$/.test(el.innerText.trim()));
+  const empty = labels.some(label => ['没有任何数据', '没有任何数据!', '没有任何数据！'].includes(label));
   return {problem, schemaValid: grids.length <= 1,
-    heading: text.includes('我的报修单据列表'), filtersClear, empty,
+    heading: labels.includes('我的报修单据列表'), filtersClear, empty,
     rows: grid ? Array.from(grid.rows).slice(0,101).map(row =>
       Array.from(row.cells).map(cell => ({text: cell.innerText.trim(),
         links: Array.from(cell.querySelectorAll('a')).map(a => a.getAttribute('href'))}))) : []};

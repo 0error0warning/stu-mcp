@@ -400,3 +400,17 @@ def test_invalid_input_and_missing_encrypted_identity_do_not_open_network(tmp_pa
     with pytest.raises(AppError) as error:
         SmartcardAdapter({"cookies": []}, http_factory=fail_factory)
     assert error.value.code == "session_invalid"
+
+
+def test_history_ignores_pagination_words_inside_a_transaction_and_help_text():
+    html = history().replace("成功", "共3页第1页")
+    result = parse_transactions("<p>使用示例：共2页第1页</p>" + html, ACCOUNT, START, END)
+    assert result["coverage"]["total_pages"] == 1
+    assert result["items"][0]["status"] == "共3页第1页"
+
+
+def test_continuation_follows_the_dedicated_form_regardless_of_prose():
+    assert continuation(proceeding().replace("操作正进行", "处理中"), CARD_HISTORY_URL)
+    assert continuation("<h1>操作正进行</h1>" + history(), CARD_HISTORY_URL) is None
+    with pytest.raises(AppError):
+        continuation(proceeding().replace("setTimeout", "other();setTimeout"), CARD_HISTORY_URL)

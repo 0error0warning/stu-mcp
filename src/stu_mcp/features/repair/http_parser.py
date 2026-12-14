@@ -175,9 +175,10 @@ def list_snapshot(markup: str) -> dict:
     clear &= (len(status) == 1 and status[0].name == "select" and len(selected(status[0])) == 1
               and selected(status[0])[0].get_text().strip() == "全部")
     grids = soup.select("#DataGrid1")
-    empty = any(not node.find(["table", "input", "select"]) and not node.find_parent(id="DataGrid1")
-                and node.get("id") != "DataGrid1" and re.fullmatch(r"没有任何数据[!！]?", node.get_text().strip())
-                for node in soup.find_all(["span", "p", "td", "div"]))
+    labels = {node.get_text(strip=True) for node in soup.select("h1,h2,h3,span,p,td,div,font")
+              if not node.find(["table", "input", "select"]) and not node.find_parent(id="DataGrid1")
+              and not node.find_parent(["nav", "aside", "footer"]) and node.get("id") != "DataGrid1"}
+    empty = bool(labels.intersection({"没有任何数据", "没有任何数据!", "没有任何数据！"}))
     rows = []
     if len(grids) == 1 and grids[0].name == "table":
         for row in grids[0].find_all("tr")[:101]:
@@ -185,7 +186,7 @@ def list_snapshot(markup: str) -> dict:
                           "links": [link.get("href") for link in cell.find_all("a")]}
                          for cell in row.find_all(["td", "th"], recursive=False)])
     return {"problem": None, "schemaValid": len(grids) <= 1 and all(g.name == "table" for g in grids),
-            "heading": "我的报修单据列表" in soup.get_text(), "filtersClear": bool(clear), "empty": empty, "rows": rows}
+            "heading": "我的报修单据列表" in labels, "filtersClear": bool(clear), "empty": empty, "rows": rows}
 
 
 def detail_snapshot(markup: str) -> dict:

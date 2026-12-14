@@ -52,7 +52,7 @@ def _plain(cells: list[Tag]) -> bool:
 
 
 def money(value: str) -> str:
-    text = re.sub(r"\s+", "", value)
+    text = "".join(value.split())
     match = re.fullmatch(r"(?:[￥¥])?([+-]?\d+(?:\.\d{1,2})?)(?:元)?", text)
     if not match:
         raise changed()
@@ -67,7 +67,7 @@ def money(value: str) -> str:
 
 def profile_balance(value: str) -> dict:
     """Keep the three explicitly labelled balances separate; never sum them."""
-    text = re.sub(r"\s+", "", value).replace("（", "(").replace("）", ")")
+    text = "".join(value.split()).replace("（", "(").replace("）", ")")
     if "(" not in text and ")" not in text:
         return {"balance": money(text)}
     matches = list(re.finditer(r"(?:[¥￥])?([+-]?\d+(?:\.\d{1,2})?)元\(([^()]+)\)", text))
@@ -200,16 +200,18 @@ def transaction_type(form: QueryForm, requested: str) -> str:
 
 def continuation(html: str, current_url: str) -> str | None:
     soup = page(html)
-    if "操作正进行" not in clean(soup.get_text(" ", strip=True)):
+    if soup.select_one("table#tables") or not soup.find("form"):
         return None
     forms = soup.select('form#form1, form[name="form1"]')
     if len(forms) != 1:
         raise changed()
     form = forms[0]
-    scripts = "\n".join(script.get_text() for script in soup.select("script:not([src])"))
-    if (str(form.get("method", "get")).lower() != "post" or form.select("input,select,textarea")
-            or not re.search(r"setTimeout\s*\([\s\S]*?,\s*1000\s*\)", scripts)
-            or not re.search(r"(?:form1|forms\s*\[[^\]]+\])[\s\S]*?\.submit\s*\(", scripts)):
+    # Only the observed empty continuation form and its one-second timer are allowed.
+    timers = [script for script in soup.select("script:not([src])") if re.fullmatch(
+        r"""setTimeout\(\s*(['"])document\.(?:form1|forms\[0\])\.submit\(\)\1\s*,\s*1000\s*\);?""",
+        script.get_text().strip())]
+    if (str(form.get("method", "get")).lower() != "post" or form.select("input,select,textarea,button")
+            or len(timers) != 1):
         raise changed()
     return read_url(str(form.get("action", "")), current_url, history_only=True)
 
@@ -238,6 +240,25 @@ def _timestamp(value: str) -> str:
     return result.isoformat() + "+08:00"
 
 
+def _history_totals(soup: BeautifulSoup, table: Tag, row: Tag, width: int) -> tuple[int, int]:
+    """The only authoritative totals are in the full-width final row."""
+    cells = row.find_all(["td", "th"], recursive=False)
+    if (len(cells) != 1 or cells[0].get("colspan") != str(width) or cells[0].get("rowspan", "1") != "1"
+            or cells[0].find(["table", "input"])):
+        raise changed()
+    pager = r"共([0-9]{1,6})页[,，、]?(?:当前)?第([0-9]{1,6})页"
+    summary = re.fullmatch(
+        r"本次查询共涉及[:：]([0-9]{1,9})次交易[;；]总计交易额为[:：]([+-]?[0-9]+(?:\.[0-9]{1,2})?)"
+        r"[（(]元[）)]" + pager, "".join(row.get_text().split()))
+    if not summary or int(summary[4]) != 1 or int(summary[3]) > 100000:
+        raise changed()
+    money(summary[2])  # Validate the total without reporting it as a card balance.
+    for text in soup.find_all(string=True):
+        if text.find_parent("table") is not table and re.fullmatch(pager, "".join(text.split())):
+            raise changed()
+    return int(summary[1]), int(summary[3])
+
+
 def parse_transactions(html: str, expected_account: str, start: date, end: date) -> dict:
     soup = page(html)
     tables = soup.select("table#tables")
@@ -260,41 +281,14 @@ def parse_transactions(html: str, expected_account: str, start: date, end: date)
             raise changed()
     if header_index is None:
         raise changed()
-    footer = clean(soup.get_text(" ", strip=True))
-    footers = re.findall(r"共\s*(\d+)\s*页\s*[,，、]?\s*(?:当前)?第\s*(\d+)\s*页", footer)
-    if len(footers) != 1:
-        raise changed()
-    total_pages, current_page = map(int, footers[0])
-    if current_page != 1 or total_pages > 100000:
-        raise changed()
-    summary_rows = []
-    for row in rows[header_index + 1:]:
-        cells = row.find_all(["th", "td"], recursive=False)
-        text = re.sub(r"\s+", "", row.get_text(" ", strip=True))
-        if not text.startswith("本次查询共涉及"):
-            continue
-        summary = re.fullmatch(
-            r"本次查询共涉及[:：](\d+)次交易[;；]总计交易额为[:：]([+-]?\d+(?:\.\d{1,2})?)"
-            r"[（(]元[）)]共(\d+)页(?:当前)?第(\d+)页", text)
-        if (not summary or len(cells) != 1 or str(cells[0].get("colspan", "1")) != str(len(columns))
-                or cells[0].find(["table", "input"]) or rows[-1] is not row):
-            raise changed()
-        if (int(summary[3]), int(summary[4])) != (total_pages, current_page):
-            raise changed()
-        money(summary[2])  # Validate, but do not confuse the transaction total with a balance.
-        summary_rows.append((row, int(summary[1])))
-    if len(summary_rows) != 1:
-        raise changed()
-    summary_row, total_records = summary_rows[0]
+    total_records, total_pages = _history_totals(soup, table, rows[-1], len(columns))
     items = []
-    for row in rows[header_index + 1:]:
-        if row is summary_row:
-            continue
+    for row in rows[header_index + 1:-1]:
         cells = row.find_all(["th", "td"], recursive=False)
         values = [clean(cell.get_text(" ", strip=True)) for cell in cells]
         if not any(values):
             continue
-        if (len(cells) == 1 and re.fullmatch(r"(?:无记录|没有记录|暂无数据|无数据)[!！。.]*", values[0])
+        if (len(cells) == 1 and values[0].rstrip("!！。.") in {"无记录", "没有记录", "暂无数据", "无数据"}
                 and str(cells[0].get("colspan", "1")) == str(len(columns))):
             continue
         if len(cells) != len(columns) or not _plain(cells) or any(cell.find(["table", "input"]) for cell in cells):
