@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import collections
-import re
 import threading
 import time
 from typing import Any
 
 import requests
 
+from ...auth import callback_code
 from . import __version__
 from .api import DuifeneApi
 from .config import IniStore
@@ -22,11 +22,6 @@ from .push import PushMonitor
 from .rate_limit import RateLimiter
 from .settings import DERIVED_FIELDS, SETTING_LIMITS, Settings
 from .watcher import Watcher
-
-# 日志级别推断关键字（顺序即优先级）。
-_ERROR_MARKERS = ("失败", "错误", "异常", "未能")
-_WARN_MARKERS = ("限流", "频繁", "静默")
-_SUCCESS_MARKERS = ("成功", "监听其他用户签到")
 
 
 class Bridge:
@@ -116,18 +111,7 @@ class Bridge:
         }
         self._settings.apply(editable)
 
-    @staticmethod
-    def _level_of(text: str) -> str:
-        """由文本关键字推断日志级别，返回 success / error / warning / info。"""
-        if any(marker in text for marker in _ERROR_MARKERS):
-            return "error"
-        if any(marker in text for marker in _WARN_MARKERS):
-            return "warning"
-        if any(marker in text for marker in _SUCCESS_MARKERS):
-            return "success"
-        return "info"
-
-    def _log(self, text: str) -> None:
+    def _log(self, text: str, level: str = "info") -> None:
         """线程安全的日志入队（实现 ``LogFn``）；文本含换行时按行拆分。"""
         now = time.time()
         with self._log_lock:
@@ -141,17 +125,13 @@ class Bridge:
                         "id": self._log_seq,
                         "text": line,
                         "ts": now,
-                        "level": self._level_of(line),
+                        "level": level,
                     }
                 )
 
     def _notify(self, level: str, text: str) -> None:
         """记录异步通知：写日志队列并置待读横幅。"""
-        self._log(text)
-        # 登录失效通知（含「重新登录」）由常驻哨兵触发，它已直接清会话、
-        # 翻状态位；这里再兜一次，保证任何来源的此类文案都同步登录态。
-        if "重新登录" in text:
-            self._logged_in = False
+        self._log(text, level)
         self._pending_notice = {"level": level, "text": text}
 
     def _on_login_invalid(self) -> None:
@@ -285,15 +265,16 @@ class Bridge:
         """
         try:
             snapshot = self._snapshot_login()
-            match = re.search(r"(?<=code=)\S{32}", str(link or ""))
-            if match is None:
+            try:
+                code = callback_code(link)
+            except ValueError:
                 return {"ok": False, "message": "链接有误"}
             # 整段登录流程持锁：中间会 clear_session 造成空会话中间态，
             # 必须与哨兵探测互斥，否则哨兵会在此刻误判为「已失效」。
             with self._auth_lock:
                 # 登录请求会先清空会话；新 Cookie 由 Set-Cookie 落到 session，
                 # 只能从 session 读取（response.request.headers 里恒为 None）。
-                self._api.login_by_link(match.group(0))
+                self._api.login_by_link(code)
                 cookies = self._session.cookies.get_dict()
                 if not cookies:
                     self._restore_login(snapshot)

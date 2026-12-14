@@ -72,11 +72,11 @@ class Controller:
             base = self._bridge_factory
 
             class BrowserBridge(base):
-                def _log(self, text):
+                def _log(self, text, level="info"):
                     if str(text).startswith("监听其他用户签到"):
                         return
-                    super()._log(text)
-                    controller.event(text)
+                    super()._log(text, level)
+                    controller.event(text, level)
 
                 def _on_login_invalid(self):
                     controller._auth_state = "not_logged_in"
@@ -126,21 +126,9 @@ class Controller:
             bridge._api.check_login = check_login
             processor = self._bridge._processor
             original_process = processor.process
-            original_report = processor._report
-
-            def report(activity_id, message, course):
-                outcome = original_report(activity_id, message, course)
-                # Record structured evidence even when upstream suppresses a repeated log line.
-                current = getattr(processor, "_current_activity", None)
-                if current is not None:
-                    self._record_result(current, course, "signed" if outcome is Outcome.SIGNED else "failed")
-                return outcome
-
-            processor._report = report
 
             def process(activity, course):
-                attended = (activity.status_id == "1" or activity.check_in_status == "1"
-                            or activity.status_name == "出勤")
+                attended = activity.attended
                 if activity.type == "3" and not attended:
                     if activity.id not in self._manual_notices:
                         self._manual_notices.add(activity.id)
@@ -149,7 +137,6 @@ class Controller:
                     return Outcome.DEFERRED
                 if attended:
                     self._record_result(activity, course, "already_signed")
-                processor._current_activity = activity
                 try:
                     outcome = original_process(activity, course)
                 except MonitorStopped:
@@ -157,10 +144,7 @@ class Controller:
                 except Exception:
                     self._record_result(activity, course, "error")
                     raise
-                finally:
-                    processor._current_activity = None
-                self._record_result(activity, course, {Outcome.SIGNED: "signed", Outcome.SKIPPED: "skipped",
-                                                       Outcome.DEFERRED: "waiting"}[outcome])
+                self._record_result(activity, course, "waiting" if outcome is Outcome.DEFERRED else outcome.value)
                 return outcome
 
             processor.process = process
@@ -239,7 +223,7 @@ class Controller:
 
     def _record_result(self, activity, course, status):
         messages = {"signed": "平台返回签到成功", "already_signed": "平台已记录出勤",
-                    "failed": "本次提交未获成功确认", "manual_required": "定位签到需在对分易完成",
+                    "unconfirmed": "回执待核实，请查看对分易的出勤记录", "failed": "平台返回签到失败", "manual_required": "定位签到需在对分易完成",
                     "waiting": "等待签到条件满足", "skipped": "未提交，活动不满足当前签到条件",
                     "error": "活动处理异常，未取得签到结果"}
         with self._results_lock:
@@ -247,7 +231,7 @@ class Controller:
                              and r["activity_id"] == activity.id), None)
             if previous and (previous["status"] == status or previous["status"] == "signed"
                              or previous["status"] == "already_signed" and status != "signed"
-                             or previous["status"] in {"failed", "error"} and status in {"waiting", "skipped"}):
+                             or previous["status"] in {"failed", "error", "unconfirmed"} and status in {"waiting", "skipped"}):
                 return
             now = time.time()
             result = {"course_id": course.course_id, "course_name": clean_message(course.name),
@@ -255,7 +239,7 @@ class Controller:
                       "message": messages[status], "created_at": activity.create_date,
                       "check_in_date": activity.check_in_date, "updated_at": now,
                       "first_observed_at": previous["first_observed_at"] if previous else now,
-                      "evidence": "submission_response" if status in {"signed", "failed"} else
+                      "evidence": "submission_response" if status in {"signed", "failed", "unconfirmed"} else
                                   "platform_attendance" if status == "already_signed" else
                                   "local_error" if status == "error" else "local_decision"}
             self._results = [r for r in self._results if r is not previous] + [result]
@@ -272,13 +256,10 @@ class Controller:
             return {"ok": True, "items": [dict(r) for r in reversed(self._results)],
                     "scope": "本机最近 200 条已观察活动；不是平台完整签到历史"}
 
-    def event(self, text, level=None):
+    def event(self, text, level="info"):
         text = clean_message(text)
         if not text:
             return
-        if level is None:
-            level = "error" if any(s in text for s in ("失败", "错误", "异常", "失效")) else (
-                "success" if "签到成功" in text else "info")
         with self._events_lock:
             self._serial += 1
             self._events.append({"id": self._serial, "at": time.time(), "level": level, "text": text})

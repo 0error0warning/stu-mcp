@@ -273,7 +273,7 @@ def build_server(app: App | None = None, *, checkin: CheckinClient | None = None
     @tool()
     def get_checkin_results(course_id: str = "", limit: int = 20, offset: int = 0) -> dict[str, Any]:
         """读取本机最近 200 条已观察签到活动，可按课程 ID 筛选并分页，每页 1–100 条。
-        signed=平台确认本程序提交成功，already_signed=平台原本已记录出勤，另有 failed/error/waiting/
+        signed=明确成功回执，already_signed=平台已记录出勤，unconfirmed=回执待核实。另有 failed/error/waiting/
         manual_required/skipped。保留证据来源和时间，不返回签到码或汉字答案。
         不启动服务或新的平台查询；不是平台完整历史。results_available=false 不等于零条签到。
         """

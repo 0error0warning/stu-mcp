@@ -53,6 +53,11 @@ class CheckInActivity:
             create_date=get("CreaterDate"),
         )
 
+    @property
+    def attended(self) -> bool:
+        """仅使用出勤标识和平台的独立状态列，忽略日志和说明文字。"""
+        return self.check_in_status == "1" or self.status_id == "1" or self.status_name == "出勤"
+
     def remaining_seconds(self, offset_hours: int, now: datetime | None = None) -> int:
         """距签到结束还剩的秒数（负数表示已结束）。
 
@@ -79,5 +84,7 @@ class Outcome(Enum):
     """单个活动的处理结果。"""
 
     SIGNED = "signed"
+    FAILED = "failed"
+    UNCONFIRMED = "unconfirmed"
     SKIPPED = "skipped"
     DEFERRED = "deferred"  # 条件未满足，保留待下一轮

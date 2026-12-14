@@ -686,3 +686,25 @@ def test_default_home_is_shared_outside_packaged_appdata(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "synthetic-packaged-redirect"))
     assert default_home() == tmp_path / ".local" / "share" / "stu-checkin"
+
+
+@pytest.mark.parametrize("message", ["未签到成功，请重试", "请确认是否签到成功", "签到成功后请截图", "已成功签到", None])
+def test_uncertain_receipt_does_not_confirm_or_repeat_a_submission(controller, message):
+    connect(controller)
+    submit = Mock(return_value=message)
+    controller._bridge._api.sign_by_code = submit
+    controller.start(["course-a"], 30)
+    wait_for(lambda: any(item["status"] == "unconfirmed" for item in controller.results()["items"]))
+    assert controller.snapshot()["last_confirmed_at"] == 0
+    controller.fake_session.attended = True
+    wait_for(lambda: any(item["status"] == "already_signed" for item in controller.results()["items"]))
+    controller.pause()
+    assert submit.call_count == 1 and controller.snapshot()["last_confirmed_at"] == 0
+
+
+def test_log_text_does_not_change_evidence_or_login_state(controller):
+    connect(controller)
+    bridge = controller._bridge
+    bridge._notify("info", "关于重新登录和签到成功的说明")
+    assert bridge._logged_in
+    assert controller.snapshot()["last_confirmed_at"] == 0

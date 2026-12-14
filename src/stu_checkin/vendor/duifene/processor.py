@@ -71,11 +71,7 @@ class ActivityProcessor:
         if activity.id in self._handled:
             return Outcome.SKIPPED
         # 服务端已记录（含重启前所签）或已出勤：标记后不再关注
-        if (
-            activity.check_in_status == "1"
-            or activity.status_id == "1"
-            or activity.status_name == "出勤"
-        ):
+        if activity.attended:
             self._mark(course, activity.id, "已签到，无需重复签到")
             return Outcome.SKIPPED
         if activity.can_apply != "1":
@@ -153,7 +149,8 @@ class ActivityProcessor:
         except RateLimited as exc:
             self._log_course(course, f"活动 {activity.id} {exc!s}")
             return Outcome.DEFERRED
-        if outcome is Outcome.SIGNED:
+        # An ambiguous receipt is not a reason to repeat a write on every poll.
+        if outcome in {Outcome.SIGNED, Outcome.UNCONFIRMED}:
             self._handled.add(activity.id)
             if str(activity.id) == self._push.subscribed_id:
                 self._push.stop()
@@ -168,7 +165,7 @@ class ActivityProcessor:
             )
             return Outcome.SKIPPED
         self._log_attempt(
-            activity.id, course, f"活动 {activity.id} 提交签到码 {activity.code}"
+            activity.id, course, f"活动 {activity.id} 提交签到码"
         )
         return self._report(activity.id, self._api.sign_by_code(activity.code), course)
 
@@ -182,7 +179,7 @@ class ActivityProcessor:
         answer = activity.code or self._api.fetch_hanzi_answer(course)
         if not answer:
             return Outcome.DEFERRED
-        self._log_attempt(activity.id, course, f"活动 {activity.id} 提交汉字 {answer}")
+        self._log_attempt(activity.id, course, f"活动 {activity.id} 提交汉字签到")
         return self._report(activity.id, self._api.sign_by_code(answer), course)
 
     def _sign_location(self, activity: CheckInActivity, course: Course) -> Outcome:
@@ -252,20 +249,18 @@ class ActivityProcessor:
 
     @staticmethod
     def _is_signed(message: str | None) -> bool:
-        """服务端文案是否表示签到成功。"""
-        return bool(message) and "签到成功" in message and "未成功" not in message
+        """仅接受已核实的整条回执。含否定、引用或额外说明时待核实。"""
+        return isinstance(message, str) and message.strip().rstrip("！!。") == "签到成功"
 
     def _report(self, activity_id: str, message: str | None, course: Course) -> Outcome:
-        """输出签到结果并归一化：把五花八门的服务端文案统一成
-        「签到成功 / 签到失败：原因」一行，借关键字着色（成功→绿、失败→红）。
-
-        结果只记一次——失败不进 ``_handled`` 会每轮重试。
-        """
         if self._is_signed(message):
             self._log_result(activity_id, course, "签到成功")
             return Outcome.SIGNED
-        self._log_result(activity_id, course, f"签到失败：{message or '无响应'}")
-        return Outcome.SKIPPED
+        if isinstance(message, str) and message.strip().rstrip("！!。") == "签到失败":
+            self._log_result(activity_id, course, "签到失败")
+            return Outcome.FAILED
+        self._log_result(activity_id, course, "签到回执无法确认，请在平台核对")
+        return Outcome.UNCONFIRMED
 
     def _mark(self, course: Course, activity_id: str, reason: str) -> None:
         """记录活动为已处理并打印原因，避免每轮重复提示。"""
